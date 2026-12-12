@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/pulse/career-assistant/internal/domain"
+	"github.com/pulse/career-assistant/internal/fairness"
 	"github.com/pulse/career-assistant/internal/llm"
 	"github.com/pulse/career-assistant/internal/matching"
 	"github.com/pulse/career-assistant/internal/metrics"
@@ -163,6 +165,10 @@ type TurnResult struct {
 	Clarifications []domain.Contradiction `json:"clarifications,omitempty"`
 	// ReturnedTo — незакрытая тема, к которой ассистент вернулся в этом ходе.
 	ReturnedTo string `json:"returned_to,omitempty"`
+	// CatalogGap — студент спросил о том, чего в каталоге нет: ассистент сказал об этом прямо.
+	CatalogGap *CatalogGap `json:"catalog_gap,omitempty"`
+	// Stereotype — стереотип в реплике студента, на который ассистент ответил.
+	Stereotype []fairness.Finding `json:"stereotype,omitempty"`
 }
 
 // SendMessage обрабатывает реплику студента: ответ ассистента (потоково) + параллельное
@@ -341,10 +347,19 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 		fallback, askedKey = q, "clarify"
 		returnTo = "" // сначала противоречие, к теме вернёмся позже
 	}
+	var gap *CatalogGap
 	if cs.Mode != domain.ModeRoleplay && safety == "none" {
 		if ans := catalogAnswer(text, retrieved); ans != "" {
 			fallback, askedKey = ans, ""
+		} else if ans, g := catalogGap(cat, text, ranked, time.Now()); ans != "" {
+			fallback, askedKey, gap = ans, "", g
 		}
+	}
+	// стереотип в реплике студента («девушкам не место в IT») — отвечаем по существу, без спора
+	bias := fairness.CheckInput(text)
+	if len(bias) > 0 && safety == "none" && cs.Mode == domain.ModeExplore {
+		fallback, askedKey = fairness.Reply(bias), ""
+		metrics.SafetyFlags.Inc("stereotype")
 	}
 	if cmp != nil {
 		fallback, askedKey = ComparisonText(cmp), ""
@@ -412,6 +427,11 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 		if rejected {
 			req.SystemDynamic += rejectionBlock
 		}
+		req.SystemDynamic += gapBlock(gap)
+		if len(bias) > 0 {
+			req.SystemDynamic += "СТЕРЕОТИП В РЕПЛИКЕ: студент связывает выбор профессии с признаком «" + bias[0].Category +
+				"». Мягко и без нотаций скажи, что решают интересы и навыки, и верни разговор к ним.\n"
+		}
 		req.Fallback = fallback
 		req.UserID = userID
 		if arm = s.applyExperiment(ctx, req.Purpose, userID, &req); arm != nil {
@@ -429,6 +449,17 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 			}
 			reply = fallback
 			em.Event("reset", map[string]string{"reason": "llm_unavailable"})
+			for _, w := range strings.SplitAfter(reply, " ") {
+				_ = em.Delta(w)
+			}
+		}
+		if ok, f := fairness.SafeText(reply); !ok && reply != fallback {
+			// стереотипное утверждение модели студенту не показываем
+			s.log.Warn("assistant reply blocked by fairness filter", "session", sessionID, "category", f[0].Category)
+			metrics.SafetyFlags.Inc("bias_output")
+			meta["bias_filtered"] = f[0].Category
+			reply = fallback
+			em.Event("reset", map[string]string{"reason": "bias_filter"})
 			for _, w := range strings.SplitAfter(reply, " ") {
 				_ = em.Delta(w)
 			}
@@ -505,7 +536,7 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 		UserMessage: userMsg, AssistantMessage: asstMsg, ProfileChanges: changes, Completeness: p.Completeness,
 		State: cs.State, Suggestions: s.suggestions(cat, cs, finalRanked, hasSoftTest(assessments)), Safety: ex.Safety,
 		CatalogHits: toCatalogHits(retrieved), Comparison: cmp, Vacancy: vac, ResumeImport: rimp, SkillChecks: checks,
-		Outcome: outcome, Clarifications: contra, ReturnedTo: returnTo,
+		Outcome: outcome, Clarifications: contra, ReturnedTo: returnTo, CatalogGap: gap, Stereotype: bias,
 	}
 	if checkOffered && ex.Safety == "none" {
 		res.Suggestions = []string{"Какие роли мне подходят?", "Собери мне траектории"}

@@ -5,15 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/pulse/career-assistant/internal/skillcheck"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/pulse/career-assistant/internal/domain"
+	"github.com/pulse/career-assistant/internal/fairness"
 	"github.com/pulse/career-assistant/internal/llm"
 	"github.com/pulse/career-assistant/internal/matching"
 	"github.com/pulse/career-assistant/internal/metrics"
+	"github.com/pulse/career-assistant/internal/skillcheck"
 )
 
 type GenerateInput struct {
@@ -307,6 +308,15 @@ func mergePlan(cat *matching.Catalog, c matching.Candidate, base domain.Trajecto
 	}
 	if lp.Rationale != "" {
 		out.Rationale = lp.Rationale
+	}
+	// стереотип в тексте модели — план модели не принимаем, остаётся план правилами
+	texts := []string{out.Title, out.Summary, out.Rationale}
+	for _, st := range out.Steps {
+		texts = append(texts, st.Title, st.Description)
+	}
+	if f := fairness.CheckOutput(strings.Join(texts, "\n")); len(f) > 0 {
+		metrics.ChatTurns.Inc("plan", "bias_filtered")
+		return base, false
 	}
 	return out, true
 }
