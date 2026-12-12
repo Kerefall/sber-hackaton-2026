@@ -30,10 +30,11 @@ type Service struct {
 
 	// блокировки на сессию, чтобы два сообщения одной сессии не обрабатывались параллельно
 	sessMu       sync.Map
-	instanceID   string  // для аренды бесед между экземплярами
-	limiter      limiter // сообщения в чате
-	genLimiter   limiter // генерация траекторий
-	loginLimiter limiter // попытки входа на один email
+	instanceID   string   // для аренды бесед между экземплярами
+	activeUsers  sync.Map // id пользователя → когда проверено, что он существует
+	limiter      limiter  // сообщения в чате
+	genLimiter   limiter  // генерация траекторий
+	loginLimiter limiter  // попытки входа на один email
 
 	tg    tgAPI  // Telegram-бот; nil — доставка в Telegram выключена
 	tgBot string // имя бота без @

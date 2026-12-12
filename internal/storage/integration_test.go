@@ -8,6 +8,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -831,5 +832,56 @@ func TestIntegrationCalendar(t *testing.T) {
 	}
 	if ok, _ := s.DeleteCalendarFeed(ctx, u); !ok {
 		t.Fatal("отключение")
+	}
+}
+
+// Выгрузка данных без секретов и полное удаление аккаунта.
+func TestIntegrationExportAndDelete(t *testing.T) {
+	s, ctx := needDB(t)
+	u := newUser(t, s, ctx)
+	cs := &domain.ChatSession{UserID: u, Mode: "explore", Title: "x"}
+	_ = s.CreateSession(ctx, cs)
+	_ = s.AddMessage(ctx, &domain.ChatMessage{SessionID: cs.ID, Role: "user", Content: "привет"})
+	_, _ = s.AddNotification(ctx, &domain.Notification{UserID: u, Kind: "weekly_digest", Title: "план"})
+	_ = s.SetCalendarFeed(ctx, u, "secret-hash-"+u)
+	if _, err := s.pool.Exec(ctx, `INSERT INTO llm_usage(user_id, provider, model, purpose) VALUES ($1,'mock','m','chat')`, u); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := s.ExportUserData(ctx, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, _ := json.Marshal(data)
+	for _, key := range []string{"account", "chat_messages", "notifications", "calendar_feed", "llm_usage"} {
+		if string(data[key]) == "[]" {
+			t.Errorf("в выгрузке пусто: %s", key)
+		}
+	}
+	for _, secret := range []string{"password_hash", "secret-hash-", "token_hash", "code_hash"} {
+		if strings.Contains(string(all), secret) {
+			t.Errorf("в выгрузку попал секрет: %s", secret)
+		}
+	}
+
+	if err := s.DeleteUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	_ = s.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM chat_sessions WHERE user_id=$1) + (SELECT count(*) FROM notifications WHERE user_id=$1)
+		+ (SELECT count(*) FROM calendar_feeds WHERE user_id=$1) + (SELECT count(*) FROM llm_usage WHERE user_id=$1)`, u).Scan(&left)
+	if left != 0 {
+		t.Fatalf("после удаления осталось %d строк", left)
+	}
+	var anon int
+	_ = s.pool.QueryRow(ctx, `SELECT count(*) FROM llm_usage WHERE user_id IS NULL AND purpose='chat'`).Scan(&anon)
+	if anon == 0 {
+		t.Fatal("статистика LLM должна сохраниться обезличенной")
+	}
+	if ok, _ := s.UserExists(ctx, u); ok {
+		t.Fatal("пользователь удалён")
+	}
+	if err := s.DeleteUser(ctx, u); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("повторное удаление: %v", err)
 	}
 }

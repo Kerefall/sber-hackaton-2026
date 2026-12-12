@@ -417,3 +417,31 @@ func (s *Server) calendarFeed(w http.ResponseWriter, r *http.Request) {
 	}
 	writeICS(w, data, "")
 }
+
+// ---------- мои данные ----------
+
+func (s *Server) exportMyData(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.ExportMyData(r.Context(), claimsFrom(r).UserID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	w.Header().Set("Content-Disposition", `attachment; filename="pulse-my-data.json"`)
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, res)
+}
+
+func (s *Server) deleteMyAccount(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Password string `json:"password"`
+	}
+	if err := decode(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	if err := s.svc.DeleteMyAccount(r.Context(), claimsFrom(r).UserID, in.Password); err != nil {
+		writeError(w, err)
+		return
+	}
+	w.WriteHeader(204)
+}

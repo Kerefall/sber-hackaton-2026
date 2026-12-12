@@ -102,6 +102,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/me/digest", auth(s.digest))
 
 	// --- портфолио и резюме ---
+	mux.Handle("GET /api/v1/me/export", auth(s.exportMyData))
+	mux.Handle("DELETE /api/v1/me", auth(s.deleteMyAccount))
 	mux.Handle("GET /api/v1/me/telegram", auth(s.telegramStatus))
 	mux.Handle("POST /api/v1/me/telegram/link", auth(s.telegramLink))
 	mux.Handle("PATCH /api/v1/me/telegram", auth(s.telegramSettings))
@@ -226,6 +228,10 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 		}
 		c, err := s.svc.ParseToken(tok)
 		if err != nil {
+			writeError(w, err)
+			return
+		}
+		if err := s.svc.UserActive(r.Context(), c.UserID); err != nil {
 			writeError(w, err)
 			return
 		}
