@@ -994,6 +994,29 @@ paths:
   /api/v1/admin/students/{id}:
     parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
     get: { tags: [admin], responses: { '200': { description: Карточка студента для консультанта } } }
+  /api/v1/trajectories/{id}/stale:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    get:
+      tags: [trajectories]
+      description: 'Незавершённые шаги, чей курс снят, мероприятие прошло или вакансия закрыта, и предлагаемая замена из каталога (ничего не меняет). В GET траектории такие шаги помечены полем stale: past | unavailable | closed.'
+      responses:
+        '200': { description: 'stale: [{step_id, order, kind, title, reason, reason_text, replacement}]' }
+        '404': { description: Траектория не найдена }
+  /api/v1/trajectories/{id}/refresh:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    post:
+      tags: [trajectories]
+      description: 'Заменяет устаревшие шаги похожими актуальными (курс с теми же навыками, ближайшее мероприятие по роли, открытая вакансия той же роли; отвергнутое студентом и уже стоящее в плане не предлагается). Шаги без замены помечаются пропущенными, пройденные не меняются.'
+      responses:
+        '200': { description: 'trajectory, stale (с applied: replaced | skipped), replaced, skipped, message' }
+        '409': { description: Траектория в архиве или завершена }
+  /api/v1/admin/catalog/freshness:
+    get:
+      tags: [admin]
+      description: 'Свежесть каталога: счётчики (снятые курсы, прошедшие мероприятия, давно опубликованные вакансии), устаревшие ссылки в планах студентов с числом шагов и студентов и предлагаемой заменой, пробелы покрытия (роли без мероприятий и вакансий, навыки без курсов) и список действий. Владельцам активных планов уходит уведомление stale_steps.'
+      responses:
+        '200': { description: 'age, stale_steps, students_affected, stale_refs, old_vacancies, coverage_gaps, actions' }
+        '403': { description: Только администратор или куратор }
   /api/v1/trajectories/{id}/rebuild:
     parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
     post:

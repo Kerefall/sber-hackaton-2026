@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"sort"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"github.com/pulse/career-assistant/internal/domain"
 	"github.com/pulse/career-assistant/internal/matching"
 	"github.com/pulse/career-assistant/internal/metrics"
+	"github.com/pulse/career-assistant/internal/storage"
 )
 
 // ---------- Уведомления студента ----------
@@ -261,6 +264,7 @@ type NotifyStats struct {
 	Behind       int `json:"behind"`
 	Digests      int `json:"digests"`
 	NewVacancies int `json:"new_vacancies"`
+	StaleSteps   int `json:"stale_steps"`
 }
 
 // RunNotifier периодически создаёт напоминания. Безопасен при нескольких экземплярах сервиса:
@@ -323,6 +327,48 @@ func (s *Service) NotifyTick(ctx context.Context, now time.Time, forceDigest boo
 	if err != nil {
 		return nil, err
 	}
+	notifiable := map[string]bool{}
+	for _, uid := range students {
+		notifiable[uid] = true
+	}
+
+	// 1a. Устаревшие шаги в планах: одно уведомление на траекторию, пока шаг не обновят
+	stale, err := s.store.StaleSteps(ctx, 5000)
+	if err != nil {
+		return nil, err
+	}
+	perTraj := map[string][]storage.StaleStep{}
+	var order []string
+	for _, x := range stale {
+		if !notifiable[x.UserID] || x.TrajStatus != "active" { // предложенные планы студент ещё не выбрал
+			continue
+		}
+		if perTraj[x.TrajectoryID] == nil {
+			order = append(order, x.TrajectoryID)
+		}
+		perTraj[x.TrajectoryID] = append(perTraj[x.TrajectoryID], x)
+	}
+	for _, tid := range order {
+		xs := perTraj[tid]
+		ids := make([]string, 0, len(xs))
+		for _, x := range xs {
+			ids = append(ids, x.StepID)
+		}
+		sort.Strings(ids)
+		first := xs[0]
+		body := fmt.Sprintf("«%s»: %s.", first.Title, staleWords[first.Reason])
+		if len(xs) > 1 {
+			body = fmt.Sprintf("%s И ещё %d %s.", body, len(xs)-1, plural(len(xs)-1, "шаг", "шага", "шагов"))
+		}
+		if err := add(domain.Notification{
+			UserID: first.UserID, Kind: "stale_steps", RefKind: "trajectory", RefID: tid,
+			DedupKey: "stale:" + tid + ":" + shortHash(strings.Join(ids, ",")),
+			Title:    "В плане есть устаревшие шаги",
+			Body:     body + " Нажми «Обновить план» — подберём замену из каталога, пройденное не изменится.",
+		}, &st.StaleSteps); err != nil {
+			return nil, err
+		}
+	}
 	st.Students = len(students)
 	monday := mondayOf(now)
 	digestDue := forceDigest || now.Sub(monday) >= 9*time.Hour // понедельник с 9:00 и до конца недели (догонит пропущенный)
@@ -373,4 +419,10 @@ func (s *Service) NotifyTick(ctx context.Context, now time.Time, forceDigest boo
 		}
 	}
 	return st, nil
+}
+
+// shortHash — короткий стабильный отпечаток для ключей дедупликации.
+func shortHash(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:6])
 }

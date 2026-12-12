@@ -1101,3 +1101,70 @@ func TestIntegrationOutcomes(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestIntegrationStaleSteps(t *testing.T) {
+	s, ctx := needDB(t)
+	uid := newUser(t, s, ctx)
+	var pastEv, futureEv, offCourse, okCourse, gone string
+	q := func(sql string, dst *string) {
+		t.Helper()
+		if err := s.pool.QueryRow(ctx, sql).Scan(dst); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q(`INSERT INTO events(title, starts_at) VALUES ('Прошла', now() - interval '2 days') RETURNING id`, &pastEv)
+	q(`INSERT INTO events(title, starts_at) VALUES ('Будет', now() + interval '2 days') RETURNING id`, &futureEv)
+	q(`INSERT INTO courses(title, is_active) VALUES ('Снят', false) RETURNING id`, &offCourse)
+	q(`INSERT INTO courses(title) VALUES ('Идёт') RETURNING id`, &okCourse)
+	q(`SELECT gen_random_uuid()::text`, &gone)
+	tr := plan(uid, "Со старьём", "proposed")
+	tr.Steps = []domain.TrajectoryStep{
+		{Order: 1, Kind: domain.StepEvent, RefID: pastEv, Title: "Прошла", Skills: []string{"sql"}},
+		{Order: 2, Kind: domain.StepEvent, RefID: futureEv, Title: "Будет"},
+		{Order: 3, Kind: domain.StepCourse, RefID: offCourse, Title: "Снят"},
+		{Order: 4, Kind: domain.StepCourse, RefID: okCourse, Title: "Идёт"},
+		{Order: 5, Kind: domain.StepVacancy, RefID: gone, Title: "Удалена"},
+		{Order: 6, Kind: domain.StepCourse, RefID: offCourse, Title: "Снят, но пройден", Status: "done"},
+	}
+	if err := s.SaveTrajectory(ctx, &tr); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	list, err := s.StaleSteps(ctx, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range list {
+		if x.TrajectoryID == tr.ID {
+			got[x.Title] = x.Reason
+		}
+	}
+	want := map[string]string{"Прошла": "past", "Снят": "inactive", "Удалена": "deleted"}
+	if len(got) != len(want) {
+		t.Fatalf("устаревшие шаги: %v", got)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Fatalf("%s: %q, want %q (%v)", k, got[k], v, got)
+		}
+	}
+	age, err := s.CatalogAge(ctx, time.Now(), 60*24*time.Hour)
+	if err != nil || age.EventsPast < 1 || age.CoursesInactive < 1 || age.EventsUpcoming < 1 {
+		t.Fatalf("возраст каталога: %+v %v", age, err)
+	}
+	// замена: шаг 1 → будущее мероприятие; завершённый шаг заменить нельзя
+	st := tr.Steps[0]
+	st.RefID, st.Title, st.WeekFrom, st.WeekTo = futureEv, "Будет", 3, 3
+	if err := s.ReplaceStepRef(ctx, &st); err != nil {
+		t.Fatal(err)
+	}
+	done := tr.Steps[5]
+	done.RefID = okCourse
+	if err := s.ReplaceStepRef(ctx, &done); err != domain.ErrConflict {
+		t.Fatalf("пройденный шаг не меняется: %v", err)
+	}
+	after, _ := s.GetTrajectory(ctx, tr.ID)
+	if after.Steps[0].RefID != futureEv || after.Steps[0].WeekFrom != 3 || after.Steps[5].RefID != offCourse {
+		t.Fatalf("после замены: %+v", after.Steps)
+	}
+}

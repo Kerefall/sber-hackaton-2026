@@ -90,10 +90,10 @@ type OutcomeKindStat struct {
 type OutcomeRoleStat struct {
 	RoleID          string   `json:"role_id"`
 	RoleTitle       string   `json:"role_title"`
-	Accepted        int      `json:"accepted"`         // студентов с принятой траекторией к роли
-	WithOutcome     int      `json:"with_outcome"`     // из них получили стажировку, оффер или работу
-	SameRole        int      `json:"same_role"`        // ... именно в этой роли
-	MedianDays      *float64 `json:"median_days"`      // от принятия плана до первого итога
+	Accepted        int      `json:"accepted"`     // студентов с принятой траекторией к роли
+	WithOutcome     int      `json:"with_outcome"` // из них получили стажировку, оффер или работу
+	SameRole        int      `json:"same_role"`    // ... именно в этой роли
+	MedianDays      *float64 `json:"median_days"`  // от принятия плана до первого итога
 	AvgStepsDoneOut *float64 `json:"avg_steps_done_with_outcome"`
 	AvgStepsDoneNo  *float64 `json:"avg_steps_done_without"`
 }

@@ -144,12 +144,15 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/trajectories/{id}", auth(s.getTrajectory))
 	mux.Handle("PATCH /api/v1/trajectories/{id}", auth(s.patchTrajectory))
 	mux.Handle("POST /api/v1/trajectories/{id}/rebuild", auth(s.rebuildTrajectory))
+	mux.Handle("GET /api/v1/trajectories/{id}/stale", auth(s.staleSteps))
+	mux.Handle("POST /api/v1/trajectories/{id}/refresh", auth(s.refreshTrajectory))
 	mux.Handle("GET /api/v1/trajectories/{id}/export.md", auth(s.exportMD))
 	mux.Handle("GET /api/v1/trajectories/{id}/export.ics", auth(s.exportICS))
 	mux.Handle("PATCH /api/v1/steps/{id}", auth(s.patchStep))
 	mux.Handle("POST /api/v1/feedback", auth(s.feedback))
 
 	// --- кабинет куратора / администратора ---
+	mux.Handle("GET /api/v1/admin/catalog/freshness", staff(s.catalogFreshness))
 	mux.Handle("POST /api/v1/admin/catalog/{kind}", staff(s.upsertCatalog))
 	mux.Handle("PUT /api/v1/admin/catalog/{kind}/{id}", staff(s.upsertCatalog))
 	mux.Handle("DELETE /api/v1/admin/catalog/{kind}/{id}", staff(s.deleteCatalog))

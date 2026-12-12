@@ -317,6 +317,7 @@ func (s *Service) enrich(cat *matching.Catalog, t *domain.Trajectory) {
 		if st.Status == "done" {
 			done++
 		}
+		st.Stale = stepStale(cat, st)
 		switch st.Kind {
 		case domain.StepCourse:
 			if c := cat.Course(st.RefID); c != nil {

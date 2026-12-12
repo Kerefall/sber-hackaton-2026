@@ -331,6 +331,8 @@ type TrajectoryStep struct {
 	CompletedAt  *time.Time `json:"completed_at,omitempty"`
 	URL          string     `json:"url,omitempty"`
 	StartsAt     *time.Time `json:"starts_at,omitempty"`
+	// Stale — шаг устарел: past (мероприятие прошло), unavailable (курс снят), closed (вакансия закрыта).
+	Stale string `json:"stale,omitempty"`
 }
 
 type SkillGap struct {
