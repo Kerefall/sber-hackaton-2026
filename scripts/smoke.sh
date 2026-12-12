@@ -70,12 +70,23 @@ get "/trajectories/$TRAJ/stale" | json 'Array.isArray(d.stale) ? 1 : undefined' 
 SID2=$(post /sessions '{"mode":"explore"}' | json 'd.session.id') || fail session2
 post "/sessions/$SID2/messages" '{"text":"Давай порепетируем собеседование"}' | json 'd.interview.question.n' | grep -q '^1$' || fail chat-interview
 post "/sessions/$SID2/messages" '{"text":"стоп"}' | json 'd.interview ? undefined : 1' >/dev/null || fail chat-interview-stop
+# трекер откликов: переход в «собеседование» сам записывает итог
+APP=$(post /applications '{"company":"Смоук","title":"Аналитик","status":"applied"}' | json 'd.application.id') || fail application
+printf '%s' '{"status":"interview"}' | curl -sf -X PATCH "$B/applications/$APP" -H "$H" -H 'Content-Type: application/json' --data-binary @- \
+  | json 'd.outcomes_added[0]' | grep -q interview || fail application-interview
+STUDENT=$(get /me | json 'd.id') || fail me-id
 
 # кабинет администратора: сигналы риска, CSV-импорт (проверка без записи), эксперименты
 AT=$(curl -sf -X POST "$B/auth/login" -H 'Content-Type: application/json' \
   -d '{"email":"admin@pulse.local","password":"admin12345"}' | json 'd.token') || fail admin-login
 H="Authorization: Bearer $AT"
 get /admin/risks | json 'JSON.stringify(d).length' >/dev/null || fail risks
+# заметки и задачи по студенту, рассылка (только предпросмотр), выгрузка в Excel
+post "/admin/students/$STUDENT/notes" '{"kind":"task","body":"Смоук: позвонить студенту"}' | json 'd.id' >/dev/null || fail staff-note
+get /admin/tasks | json 'd.open_tasks>0 ? 1 : undefined' >/dev/null || fail staff-tasks
+post /admin/broadcasts/preview '{"course_years":[2]}' | json 'd.count>=1 ? 1 : undefined' >/dev/null || fail broadcast-preview
+curl -sf "$B/admin/reports/export.xlsx?sheets=overview,students" -H "$H" | head -c 2 | grep -q PK || fail report-xlsx
+get /admin/analytics/applications | json 'd.interview>=1 ? 1 : undefined' >/dev/null || fail analytics-applications
 get "/admin/import/csv/template?kind=skills" | grep -q "power_bi" || fail csv-template
 printf 'id;name;category;aliases\r\nsmoke_skill;Smoke skill;hard;smoke\r\n' \
   | curl -sf -X POST "$B/admin/import/csv?kind=skills&dry_run=1" -H "$H" -H 'Content-Type: text/csv' --data-binary @- \
@@ -87,6 +98,12 @@ get "/admin/analytics/cohorts?weeks=4" | json 'd.cohorts.length>0 ? 1 : undefine
 get /admin/catalog/freshness | json 'd.actions.length' >/dev/null || fail freshness
 SQ=$(post /admin/skill-questions '{"skill":"sql","tier":2,"topic":"Смоук","text":"Какой оператор отбирает строки по условию в запросе?","options":["WHERE","ORDER BY","GROUP BY","LIMIT"],"answer":0,"explain":"WHERE фильтрует строки до группировки и сортировки."}' | json 'd.check.errors.length===0 ? d.id : undefined') || fail skill-question
 post "/admin/skill-questions/$SQ/review" '{"decision":"reject","note":"смоук"}' | json 'd.status' | grep -q rejected || fail skill-question-review
+
+# методист: каталог доступен, данные студентов — нет
+MT=$(curl -sf -X POST "$B/auth/login" -H 'Content-Type: application/json' \
+  -d '{"email":"methodist@pulse.local","password":"methodist12345"}' | json 'd.token') || fail methodist-login
+curl -sf "$B/admin/catalog/freshness" -H "Authorization: Bearer $MT" >/dev/null || fail methodist-catalog
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$B/admin/students" -H "Authorization: Bearer $MT")" = 403 ] || fail methodist-students
 
 curl -sf "$ROOT/metrics" | grep -q '^pulse_http_requests_total' || fail metrics
 if grep -q '"level":"ERROR"' "$LOG"; then fail "errors in server log"; fi
