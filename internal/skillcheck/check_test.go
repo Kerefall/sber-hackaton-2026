@@ -118,3 +118,26 @@ func TestNormLetter(t *testing.T) {
 		}
 	}
 }
+
+// Верный ответ не должен угадываться по длине: в составленных вручную тестах он часто самый
+// подробный. Допускаем не больше доли случайного выбора (1 из 4) и ни одного явного перекоса.
+func TestAnswerLengthDoesNotGiveAway(t *testing.T) {
+	all := append(append([]Question(nil), bank...), bankMore...)
+	longest := 0
+	for _, q := range all {
+		l := func(s string) int { return len([]rune(s)) }
+		mx := 0
+		for _, o := range q.Options[1:] {
+			mx = max(mx, l(o))
+		}
+		if l(q.Options[q.Answer]) > mx {
+			longest++
+		}
+		if float64(l(q.Options[q.Answer])) > float64(mx)*1.3 && l(q.Options[q.Answer])-mx > 15 {
+			t.Errorf("%s: верный ответ заметно длиннее остальных (%d против %d)", q.ID, l(q.Options[q.Answer]), mx)
+		}
+	}
+	if longest*4 > len(all) {
+		t.Errorf("верный ответ самый длинный в %d задачах из %d — больше, чем при случайном выборе", longest, len(all))
+	}
+}
