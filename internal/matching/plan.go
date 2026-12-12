@@ -78,6 +78,12 @@ func RuleBasedPlan(cat *Catalog, c Candidate, p *domain.StudentProfile) domain.T
 	}
 	t.Summary = DefaultSummary(cat, c)
 	t.Rationale = DefaultRationale(c)
+	switch hook, skill := PersonalHook(cat, r, p); {
+	case hook != "" && skill != "":
+		t.Rationale = "Из твоего рассказа: «" + hook + "» — в этой роли пригодится то же умение: " + skill + ". " + t.Rationale
+	case hook != "":
+		t.Rationale = "Из твоего рассказа: «" + hook + "» — это близко к задачам роли. " + t.Rationale
+	}
 
 	week := 1
 	order := 1
