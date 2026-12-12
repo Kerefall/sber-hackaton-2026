@@ -647,7 +647,20 @@ go run ./cmd/loadtest -base http://localhost:8080/api/v1 -users 100 -duration 60
 
 ## Основные эндпоинты
 
-Полная спецификация — `internal/httpapi/openapi.yaml` и `/docs`.
+Полная спецификация — `internal/httpapi/openapi.yaml` и `/docs`. Артефакты кейса (архитектура, ограничения, данные для нейросети, контрольный вопрос) — [docs/CASE.md](docs/CASE.md).
+
+Новое под материалы Сбера:
+
+```
+POST /api/v1/admin/ability-tests/import       импорт выгрузки теста способностей (?dry_run=true)
+PUT  /api/v1/admin/students/{id}/person-id    связать студента с person_id платформы
+POST /api/v1/integrations/ability-results     результаты тестов от платформы (X-API-Key)
+GET  /api/v1/me/ability                       мои тесты способностей
+GET  /api/v1/competencies                     модель компетенций Сбера
+GET  /api/v1/me/competencies?role_id=         мои компетенции и разрыв до роли
+```
+
+В ответе хода чата: `clarifications` (противоречия), `returned_to` (возврат к теме), `catalog_gap` (нет в каталоге), `stereotype`. В траектории: шаги `kind=test`, поле `uncertainty`; у курса — `kind` (course/article/video/audio).
 
 ```
 POST /api/v1/auth/register | /auth/login            регистрация и вход (JWT)
