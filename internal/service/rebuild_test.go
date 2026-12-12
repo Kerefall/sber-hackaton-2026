@@ -118,3 +118,30 @@ func TestRebuildPlan(t *testing.T) {
 		t.Error("rebuilt plan must not be behind")
 	}
 }
+
+func TestRebuildChangeRoleDropsUnrelatedCourse(t *testing.T) {
+	cat := compareCatalog()
+	p := &domain.StudentProfile{WeeklyHours: 6}
+	ranked := matching.RankRolesWith(cat, p, map[string]float64{}, nil)
+	if len(ranked) < 2 {
+		t.Skip("fixture needs two roles")
+	}
+	from, to := ranked[0], ranked[1]
+	gapSet := map[string]bool{}
+	for _, g := range to.Gaps {
+		gapSet[g.Skill] = true
+	}
+	old := activeTraj(2,
+		domain.TrajectoryStep{Kind: domain.StepCourse, RefID: "unrelated", Title: "Чужой курс", Skills: []string{"no_such_skill"}, Status: "in_progress", WeekFrom: 1, WeekTo: 3},
+	)
+	old.RoleID, old.Kind = from.RoleID, domain.TrajectoryNearest
+	nt, res := rebuildPlan(cat, p, map[string]float64{}, old, to, time.Now())
+	for _, st := range nt.Steps {
+		if st.RefID == "unrelated" {
+			t.Errorf("unrelated started course carried to another role: %+v", st)
+		}
+	}
+	if !contains(res.Removed, "Чужой курс") {
+		t.Errorf("removed: %v", res.Removed)
+	}
+}

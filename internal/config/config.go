@@ -16,10 +16,11 @@ type Config struct {
 	IntegrationKey    string // ключ для внешних систем (тесты soft skills, HR-системы)
 	SeedOnStart       bool
 	CORSOrigins       []string
-	ChatRateLimit     int    // сообщений в минуту на пользователя
-	GenerateRateLimit int    // генераций траекторий за 10 минут на пользователя
-	MetricsToken      string // если задан, /metrics требует Authorization: Bearer <token>
-	Production        bool   // APP_ENV=production: строгие проверки секретов, без демо-паролей
+	ChatRateLimit     int           // сообщений в минуту на пользователя
+	GenerateRateLimit int           // генераций траекторий за 10 минут на пользователя
+	MetricsToken      string        // если задан, /metrics требует Authorization: Bearer <token>
+	NotifyInterval    time.Duration // период фоновых напоминаний и дайджеста; 0 — выключено
+	Production        bool          // APP_ENV=production: строгие проверки секретов, без демо-паролей
 	SupportContacts   string
 
 	LLM        LLMConfig
@@ -68,6 +69,7 @@ func Load() Config {
 		ChatRateLimit:     envInt("CHAT_RATE_LIMIT", 20),
 		GenerateRateLimit: envInt("GENERATE_RATE_LIMIT", 5),
 		MetricsToken:      os.Getenv("METRICS_TOKEN"),
+		NotifyInterval:    envDuration("NOTIFY_INTERVAL", 15*time.Minute),
 		Production:        strings.EqualFold(env("APP_ENV", "development"), "production"),
 		SupportContacts: env("SUPPORT_CONTACTS",
 			"Психологическая служба университета: psy@university.example, +7 (800) 000-00-00 (пн–пт 9:00–18:00). "+

@@ -175,7 +175,7 @@ func rebuildReasonText(reason string) string {
 	case "more_time":
 		return "Учёл, что времени стало больше."
 	case "change_role":
-		return "Сменил цель, пройденное сохранено."
+		return "Сменил цель."
 	case "progress":
 		return "Учёл твой прогресс."
 	}
@@ -191,12 +191,17 @@ func rebuildPlan(cat *matching.Catalog, p *domain.StudentProfile, skills map[str
 	// 1. История: пройденные шаги переносятся как есть (без недель — они уже в прошлом)
 	var kept, started []domain.TrajectoryStep
 	usedRef := map[string]bool{}
+	gapSet := map[string]bool{}
+	for _, g := range m.Gaps {
+		gapSet[g.Skill] = true
+	}
 	for _, st := range old.Steps {
 		switch {
 		case st.Status == "done":
 			st.WeekFrom, st.WeekTo = 0, 0
 			kept = append(kept, st)
-		case st.Status == "in_progress" && (sameRole || st.Kind == domain.StepCourse):
+		case st.Status == "in_progress" && (sameRole || (st.Kind == domain.StepCourse && coversAny(st.Skills, gapSet))):
+			// при смене цели начатый курс доводим, только если он полезен и для новой роли
 			started = append(started, st)
 		default:
 			continue
@@ -302,6 +307,15 @@ func rebuildPlan(cat *matching.Catalog, p *domain.StudentProfile, skills map[str
 	res.WeeksAfter = weeksLeftOf(&nt, now)
 	res.Summary = rebuildSummary(res, len(kept), m.Title, sameRole)
 	return &nt, res
+}
+
+func coversAny(skills []string, set map[string]bool) bool {
+	for _, s := range skills {
+		if set[s] {
+			return true
+		}
+	}
+	return false
 }
 
 func hasDoneTitle(steps []domain.TrajectoryStep, title string) bool {

@@ -126,6 +126,9 @@ func run(log *slog.Logger) error {
 		IdleTimeout:       120 * time.Second,
 		// WriteTimeout не задаём: SSE-ответы и генерация траекторий могут идти дольше минуты.
 	}
+	// напоминания о мероприятиях, отставании от плана, новых вакансиях и дайджест недели
+	go svc.RunNotifier(ctx, cfg.NotifyInterval)
+
 	errCh := make(chan error, 1)
 	go func() {
 		log.Info("server started", "addr", cfg.HTTPAddr, "llm", provider.Name())

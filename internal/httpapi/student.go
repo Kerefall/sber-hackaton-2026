@@ -2,9 +2,13 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"time"
 
+	"github.com/pulse/career-assistant/internal/domain"
 	"github.com/pulse/career-assistant/internal/service"
 )
 
@@ -24,6 +28,122 @@ func (s *Server) rebuildTrajectory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.svc.RebuildTrajectory(r.Context(), claimsFrom(r).UserID, r.PathValue("id"), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}
+
+func (s *Server) eventAvailability(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.EventAvailability(r.Context(), claimsFrom(r).UserID, r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}
+
+func (s *Server) registerForEvent(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.RegisterForEvent(r.Context(), claimsFrom(r).UserID, r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	status := 201
+	if res.Status == "waitlisted" {
+		status = 202
+	}
+	writeJSON(w, status, res)
+}
+
+func (s *Server) cancelEventRegistration(w http.ResponseWriter, r *http.Request) {
+	if err := s.svc.CancelEventRegistration(r.Context(), claimsFrom(r).UserID, r.PathValue("id")); err != nil {
+		writeError(w, err)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func (s *Server) myEvents(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.MyEvents(r.Context(), claimsFrom(r).UserID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"registrations": res})
+}
+
+func (s *Server) eventRegistrations(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.EventRegistrations(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"registrations": res})
+}
+
+func (s *Server) markAttendance(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		UserID   string `json:"user_id"`
+		Attended *bool  `json:"attended"`
+	}
+	if err := decode(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	if in.UserID == "" || in.Attended == nil {
+		writeError(w, fmt.Errorf("%w: нужны user_id и attended", domain.ErrValidation))
+		return
+	}
+	res, err := s.svc.MarkAttendance(r.Context(), r.PathValue("id"), in.UserID, *in.Attended)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}
+
+func (s *Server) notifications(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	unread := q.Get("unread") == "1" || q.Get("unread") == "true"
+	res, err := s.svc.Notifications(r.Context(), claimsFrom(r).UserID, unread, limit)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}
+
+func (s *Server) readNotifications(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		IDs []string `json:"ids"`
+	}
+	if err := decodeOptional(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	n, err := s.svc.MarkNotificationsRead(r.Context(), claimsFrom(r).UserID, in.IDs)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]int64{"marked": n})
+}
+
+func (s *Server) digest(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.Digest(r.Context(), claimsFrom(r).UserID, time.Now())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}
+
+func (s *Server) runNotifier(w http.ResponseWriter, r *http.Request) {
+	force := r.URL.Query().Get("digest") == "1"
+	res, err := s.svc.NotifyTick(r.Context(), time.Now(), force)
 	if err != nil {
 		writeError(w, err)
 		return

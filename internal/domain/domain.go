@@ -330,6 +330,49 @@ type SkillGap struct {
 	Weight   float64 `json:"weight"`
 }
 
+// ---------- Запись на мероприятия и уведомления ----------
+
+type EventRegistration struct {
+	ID        string    `json:"id"`
+	EventID   string    `json:"event_id"`
+	UserID    string    `json:"user_id"`
+	Status    string    `json:"status"`             // registered | waitlisted | cancelled | attended | no_show
+	Position  int       `json:"position,omitempty"` // место в листе ожидания (с 1)
+	QueueNo   int64     `json:"-"`
+	QueuedAt  time.Time `json:"queued_at"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	// для списков
+	EventTitle    string     `json:"event_title,omitempty"`
+	EventStartsAt *time.Time `json:"event_starts_at,omitempty"`
+	UserName      string     `json:"user_name,omitempty"`
+	UserEmail     string     `json:"user_email,omitempty"`
+}
+
+// EventAvailability — свободные места и состояние записи текущего пользователя.
+type EventAvailability struct {
+	Event      *Event `json:"event"`
+	Capacity   int    `json:"capacity"`   // 0 — без ограничений
+	Registered int    `json:"registered"` // занятые места
+	SeatsLeft  int    `json:"seats_left"` // -1 — без ограничений
+	Waitlist   int    `json:"waitlist"`
+	MyStatus   string `json:"my_status,omitempty"`
+	MyPosition int    `json:"my_position,omitempty"`
+}
+
+type Notification struct {
+	ID        string     `json:"id"`
+	UserID    string     `json:"-"`
+	Kind      string     `json:"kind"` // event_seat | event_reminder | step_overdue | weekly_digest | new_vacancy ...
+	Title     string     `json:"title"`
+	Body      string     `json:"body"`
+	RefKind   string     `json:"ref_kind,omitempty"`
+	RefID     string     `json:"ref_id,omitempty"`
+	DedupKey  string     `json:"-"`
+	ReadAt    *time.Time `json:"read_at,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+}
+
 // ---------- Обратная связь, безопасность, учёт LLM ----------
 
 type Feedback struct {

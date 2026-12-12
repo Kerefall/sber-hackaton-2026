@@ -83,6 +83,17 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/catalog/search", auth(s.searchCatalog))
 	mux.Handle("GET /api/v1/catalog/{kind}/{id}/similar", auth(s.similarItems))
 
+	// --- мероприятия: запись и лист ожидания ---
+	mux.Handle("GET /api/v1/events/{id}", auth(s.eventAvailability))
+	mux.Handle("POST /api/v1/events/{id}/registration", auth(s.registerForEvent))
+	mux.Handle("DELETE /api/v1/events/{id}/registration", auth(s.cancelEventRegistration))
+	mux.Handle("GET /api/v1/me/events", auth(s.myEvents))
+
+	// --- уведомления и дайджест ---
+	mux.Handle("GET /api/v1/notifications", auth(s.notifications))
+	mux.Handle("POST /api/v1/notifications/read", auth(s.readNotifications))
+	mux.Handle("GET /api/v1/me/digest", auth(s.digest))
+
 	// --- диалог ---
 	mux.Handle("POST /api/v1/sessions", auth(s.createSession))
 	mux.Handle("GET /api/v1/sessions", auth(s.listSessions))
@@ -126,6 +137,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/admin/students/{id}", staff(s.studentCard))
 	mux.Handle("GET /api/v1/admin/students/{id}/compare", staff(s.compareRolesForStudent))
 	mux.Handle("POST /api/v1/admin/users", admin(s.createUser))
+	mux.Handle("GET /api/v1/admin/events/{id}/registrations", staff(s.eventRegistrations))
+	mux.Handle("POST /api/v1/admin/events/{id}/attendance", staff(s.markAttendance))
+	mux.Handle("POST /api/v1/admin/notifications/run", admin(s.runNotifier))
 
 	// --- интеграции внешних систем (X-API-Key) ---
 	mux.Handle("POST /api/v1/integrations/assessments", integration(s.integrationAssessment))
