@@ -36,6 +36,8 @@ type Service struct {
 	genLimiter   limiter  // генерация траекторий
 	loginLimiter limiter  // попытки входа на один email
 
+	exps expCache // запущенные A/B-эксперименты промптов
+
 	tg    tgAPI  // Telegram-бот; nil — доставка в Telegram выключена
 	tgBot string // имя бота без @
 }

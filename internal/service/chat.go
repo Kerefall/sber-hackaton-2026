@@ -333,6 +333,7 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 		fallback, askedKey = rimp.Summary+"\n\nПересобрать подбор ролей и траектории с учётом резюме?", ""
 	}
 	var reply string
+	var arm *ExperimentArm
 	meta := map[string]any{"provider": s.llm.Name()}
 
 	if safety == "crisis" {
@@ -357,6 +358,9 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 		}
 		req.Fallback = fallback
 		req.UserID = userID
+		if arm = s.applyExperiment(ctx, req.Purpose, userID, &req); arm != nil {
+			meta["experiment"], meta["variant"] = arm.ExperimentID, arm.Variant
+		}
 		reply, _, err = s.llm.Stream(ctx, req, em.Delta)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -403,6 +407,7 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 		return nil, err
 	}
 	em.Event("assistant_message", asstMsg)
+	s.recordExposure(ctx, arm, userID, "message", []string{asstMsg.ID}, replyBy == "llm")
 
 	wg.Wait()
 	if wantsCompare {

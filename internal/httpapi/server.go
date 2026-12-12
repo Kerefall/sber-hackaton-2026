@@ -173,6 +173,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/admin/events/{id}/registrations", staff(s.eventRegistrations))
 	mux.Handle("POST /api/v1/admin/events/{id}/attendance", staff(s.markAttendance))
 	mux.Handle("POST /api/v1/admin/notifications/run", admin(s.runNotifier))
+	mux.Handle("GET /api/v1/admin/experiments", staff(s.listExperiments))
+	mux.Handle("POST /api/v1/admin/experiments", admin(s.createExperiment))
+	mux.Handle("POST /api/v1/admin/experiments/{id}/start", admin(s.startExperiment))
+	mux.Handle("POST /api/v1/admin/experiments/{id}/stop", admin(s.stopExperiment))
+	mux.Handle("GET /api/v1/admin/experiments/{id}/results", staff(s.experimentResults))
 
 	// --- интеграции внешних систем (X-API-Key) ---
 	mux.Handle("POST /api/v1/integrations/assessments", integration(s.integrationAssessment))

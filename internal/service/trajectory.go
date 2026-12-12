@@ -63,7 +63,7 @@ func (s *Service) GenerateTrajectories(ctx context.Context, userID string, in Ge
 		res.Warnings = append(res.Warnings, "Профиль заполнен меньше чем на 30% — траектории будут точнее после короткой беседы с ассистентом.")
 	}
 
-	llmPlans, err := s.llmPlans(ctx, cat, p, skills, as, cands, cs, userID)
+	llmPlans, arm, err := s.llmPlans(ctx, cat, p, skills, as, cands, cs, userID)
 	switch {
 	case err == nil:
 		used := 0
@@ -97,6 +97,13 @@ func (s *Service) GenerateTrajectories(ctx context.Context, userID string, in Ge
 		return nil, err
 	}
 	metrics.Trajectories.Inc(res.Source)
+	if arm != nil {
+		ids := make([]string, len(plans))
+		for i := range plans {
+			ids[i] = plans[i].ID
+		}
+		s.recordExposure(ctx, arm, userID, "trajectory", ids, res.Source != "rules")
+	}
 	for i := range plans {
 		s.enrich(cat, &plans[i])
 	}
@@ -156,7 +163,7 @@ func planSchema(roleIDs []string) map[string]any {
 }
 
 func (s *Service) llmPlans(ctx context.Context, cat *matching.Catalog, p *domain.StudentProfile, skills map[string]float64,
-	as []domain.Assessment, cands []matching.Candidate, cs *domain.ChatSession, userID string) (map[string]llmTrajectory, error) {
+	as []domain.Assessment, cands []matching.Candidate, cs *domain.ChatSession, userID string) (map[string]llmTrajectory, *ExperimentArm, error) {
 
 	var b strings.Builder
 	b.WriteString(profileBlock(cat, p, skills, as))
@@ -205,21 +212,22 @@ func (s *Service) llmPlans(ctx context.Context, cat *matching.Catalog, p *domain
 	}
 	req := llm.Request{SystemStatic: promptPlan, SystemDynamic: b.String(), Purpose: "plan", UserID: userID, MaxTokens: 12000,
 		Messages: []llm.Message{{Role: "user", Content: "Составь персональные траектории для этого студента по кандидатам выше."}}}
+	arm := s.applyExperiment(ctx, "plan", userID, &req)
 	raw, _, err := s.llm.CompleteJSON(ctx, req, planSchema(roleIDs))
 	if err != nil {
-		return nil, err
+		return nil, arm, err
 	}
 	var out struct {
 		Trajectories []llmTrajectory `json:"trajectories"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, err
+		return nil, arm, err
 	}
 	m := map[string]llmTrajectory{}
 	for _, t := range out.Trajectories {
 		m[t.RoleID] = t
 	}
-	return m, nil
+	return m, arm, nil
 }
 
 // mergePlan проверяет ответ модели на «галлюцинации»: каждый ref_id должен входить в набор

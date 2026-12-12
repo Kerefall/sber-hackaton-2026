@@ -268,3 +268,60 @@ func (s *Server) csvTemplate(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", `attachment; filename="`+kind+`.csv"`)
 	_, _ = w.Write([]byte(t))
 }
+
+// ---------- A/B-проверка промптов ----------
+
+func (s *Server) listExperiments(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.ListExperiments(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"experiments": res})
+}
+
+func (s *Server) createExperiment(w http.ResponseWriter, r *http.Request) {
+	var in service.ExperimentInput
+	if err := decode(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	res, err := s.svc.CreateExperiment(r.Context(), claimsFrom(r).UserID, in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 201, res)
+}
+
+func (s *Server) startExperiment(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.StartExperiment(r.Context(), r.PathValue("id"))
+	respondOne(w, res, err)
+}
+
+func (s *Server) stopExperiment(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Winner string `json:"winner"`
+	}
+	if r.ContentLength != 0 {
+		if err := decode(r, &in); err != nil {
+			writeError(w, err)
+			return
+		}
+	}
+	res, err := s.svc.StopExperiment(r.Context(), r.PathValue("id"), in.Winner)
+	respondOne(w, res, err)
+}
+
+func (s *Server) experimentResults(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.ExperimentResults(r.Context(), r.PathValue("id"))
+	respondOne(w, res, err)
+}
+
+func respondOne(w http.ResponseWriter, v any, err error) {
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, v)
+}
