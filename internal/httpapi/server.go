@@ -193,6 +193,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/admin/broadcasts/preview", staff(s.previewBroadcast))
 	mux.Handle("POST /api/v1/admin/broadcasts", staff(s.sendBroadcast))
 	mux.Handle("GET /api/v1/admin/broadcasts", staff(s.listBroadcasts))
+	mux.Handle("GET /api/v1/admin/reports", staff(s.reportSheets))
+	mux.Handle("GET /api/v1/admin/reports/export.xlsx", staff(s.exportReport))
 	mux.Handle("GET /api/v1/admin/risks", staff(s.riskReport))
 	mux.Handle("POST /api/v1/admin/risks/{id}/ack", staff(s.ackRisk))
 	mux.Handle("GET /api/v1/admin/students/{id}/compare", staff(s.compareRolesForStudent))

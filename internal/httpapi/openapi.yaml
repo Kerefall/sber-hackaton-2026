@@ -1085,6 +1085,20 @@ paths:
         '400': { description: Ошибка в данных или пустой сегмент }
         '409': { description: Состав сегмента изменился }
         '429': { description: Лимит рассылок за сутки }
+  /api/v1/admin/reports:
+    get:
+      tags: [admin]
+      description: Листы, доступные для выгрузки в Excel.
+      responses: { '200': { description: 'sheets: [{key, title}]' } }
+  /api/v1/admin/reports/export.xlsx:
+    get:
+      tags: [admin]
+      description: 'Книга Excel с отчётами куратора: обзор и воронка, студенты (профиль, активный план и прогресс, последняя активность, лучший итог, отклики, открытые задачи), риски, итоги по ролям, отклики по компаниям, когорты, разрывы навыков, спрос на каталог. Даты — по Москве, первая строка закреплена, на всех колонках автофильтр. В выгрузке есть персональные данные; факт выгрузки пишется в журнал сервера.'
+      parameters:
+        - { name: sheets, in: query, description: 'Через запятую: overview, students, risks, outcomes, applications, cohorts, gaps, demand; без параметра — все', schema: { type: string } }
+      responses:
+        '200': { description: Файл .xlsx, content: { application/vnd.openxmlformats-officedocument.spreadsheetml.sheet: { schema: { type: string, format: binary } } } }
+        '400': { description: Неизвестный лист }
   /api/v1/explain/{kind}/{id}:
     parameters:
       - { name: kind, in: path, required: true, schema: { type: string, enum: [role, course, event, vacancy, step] } }
