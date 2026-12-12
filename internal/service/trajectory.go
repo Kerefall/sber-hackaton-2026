@@ -32,7 +32,7 @@ func (s *Service) GenerateTrajectories(ctx context.Context, userID string, in Ge
 		in.Count = 3
 	}
 	// генерация — самый дорогой вызов LLM: ограничиваем частоту на пользователя
-	if !s.genLimiter.Allow(userID) {
+	if !s.genLimiter.Allow(ctx, userID) {
 		return nil, domain.ErrRateLimited
 	}
 	cat, p, skills, as, err := s.studentContext(ctx, userID)

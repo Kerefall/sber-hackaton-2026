@@ -478,3 +478,99 @@ func TestIntegrationPortfolio(t *testing.T) {
 		t.Fatalf("после удаления: %v", err)
 	}
 }
+
+// Общий лимит: одновременные попытки с разных соединений считаются строго, окно сдвигается.
+func TestIntegrationRateLimit(t *testing.T) {
+	s, ctx := needDB(t)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	allowed := 0
+	for i := 0; i < 12; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ok, err := s.RateHit(ctx, "chat", "k1", 5, time.Minute)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if ok {
+				mu.Lock()
+				allowed++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if allowed != 5 {
+		t.Fatalf("пропущено %d из 12 при лимите 5", allowed)
+	}
+	if ok, _ := s.RateHit(ctx, "login", "k1", 5, time.Minute); !ok {
+		t.Fatal("другой лимит с тем же ключом считается отдельно")
+	}
+	// короткое окно: после его окончания снова можно
+	if ok, _ := s.RateHit(ctx, "short", "k2", 1, 300*time.Millisecond); !ok {
+		t.Fatal("первая попытка")
+	}
+	if ok, _ := s.RateHit(ctx, "short", "k2", 1, 300*time.Millisecond); ok {
+		t.Fatal("вторая попытка в окне должна отклоняться")
+	}
+	time.Sleep(400 * time.Millisecond)
+	if ok, _ := s.RateHit(ctx, "short", "k2", 1, 300*time.Millisecond); !ok {
+		t.Fatal("после окна попытка должна проходить")
+	}
+	var hits int
+	if err := s.pool.QueryRow(ctx, `SELECT cardinality(hits) FROM rate_limits WHERE bucket='chat' AND key_hash='k1'`).Scan(&hits); err != nil || hits != 5 {
+		t.Fatalf("отклонённые попытки не должны записываться в окно: %d %v", hits, err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE rate_limits SET updated_at = now() - interval '2 days' WHERE bucket='short'`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.PurgeRateLimits(ctx, 24*time.Hour); err != nil || n != 1 {
+		t.Fatalf("очистка: %d %v", n, err)
+	}
+}
+
+// Блокировка запуска: пока её держит один экземпляр, второй ждёт.
+func TestIntegrationAdvisoryLock(t *testing.T) {
+	s, ctx := needDB(t)
+	var mu sync.Mutex
+	inside, maxInside := 0, 0
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := s.WithAdvisoryLock(ctx, "it-test", func() error {
+				mu.Lock()
+				inside++
+				if inside > maxInside {
+					maxInside = inside
+				}
+				mu.Unlock()
+				time.Sleep(30 * time.Millisecond)
+				mu.Lock()
+				inside--
+				mu.Unlock()
+				return nil
+			})
+			if err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if maxInside != 1 {
+		t.Fatalf("внутри блокировки одновременно было %d", maxInside)
+	}
+	// параллельные миграции не падают
+	errs := make(chan error, 3)
+	for i := 0; i < 3; i++ {
+		go func() { errs <- s.Migrate(ctx) }()
+	}
+	for i := 0; i < 3; i++ {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+}

@@ -12,7 +12,6 @@ import (
 	"github.com/pulse/career-assistant/internal/domain"
 	"github.com/pulse/career-assistant/internal/llm"
 	"github.com/pulse/career-assistant/internal/matching"
-	"github.com/pulse/career-assistant/internal/metrics"
 	"github.com/pulse/career-assistant/internal/semantic"
 	"github.com/pulse/career-assistant/internal/storage"
 )
@@ -28,16 +27,23 @@ type Service struct {
 
 	// блокировки на сессию, чтобы два сообщения одной сессии не обрабатывались параллельно
 	sessMu       sync.Map
-	limiter      *rateLimiter // сообщения в чате
-	genLimiter   *rateLimiter // генерация траекторий
-	loginLimiter *rateLimiter // попытки входа на один email
+	limiter      limiter // сообщения в чате
+	genLimiter   limiter // генерация траекторий
+	loginLimiter limiter // попытки входа на один email
 }
 
 func New(store *storage.Store, provider llm.Provider, cfg config.Config, log *slog.Logger) *Service {
+	mk := func(name string, limit int, window time.Duration) limiter {
+		mem := newRateLimiter(limit, window).named(name)
+		if cfg.RateLimitBackend == "memory" || store == nil {
+			return mem
+		}
+		return newPGLimiter(store, name, limit, window, mem, log)
+	}
 	return &Service{store: store, llm: provider, cfg: cfg, log: log,
-		limiter:      newRateLimiter(cfg.ChatRateLimit, time.Minute).named("chat"),
-		genLimiter:   newRateLimiter(cfg.GenerateRateLimit, 10*time.Minute).named("generate"),
-		loginLimiter: newRateLimiter(10, 10*time.Minute).named("login"),
+		limiter:      mk("chat", cfg.ChatRateLimit, time.Minute),
+		genLimiter:   mk("generate", cfg.GenerateRateLimit, 10*time.Minute),
+		loginLimiter: mk("login", 10, 10*time.Minute),
 	}
 }
 
@@ -88,50 +94,6 @@ func (s *Service) lockSession(id string) func() {
 func (s *Service) LLMName() string { return s.llm.Name() }
 
 func (s *Service) Ping(ctx context.Context) error { return s.store.Ping(ctx) }
-
-// ---------- rate limiting ----------
-
-type rateLimiter struct {
-	name   string // метка в pulse_rate_limited_total
-	mu     sync.Mutex
-	limit  int
-	window time.Duration
-	hits   map[string][]time.Time
-}
-
-func newRateLimiter(limit int, window time.Duration) *rateLimiter {
-	return &rateLimiter{name: "other", limit: limit, window: window, hits: map[string][]time.Time{}}
-}
-
-func (r *rateLimiter) named(name string) *rateLimiter {
-	r.name = name
-	return r
-}
-
-func (r *rateLimiter) Allow(key string) bool {
-	if r.limit <= 0 {
-		return true
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	now := time.Now()
-	h := r.hits[key]
-	i := 0
-	for i < len(h) && now.Sub(h[i]) > r.window {
-		i++
-	}
-	h = h[i:]
-	if len(h) == 0 {
-		delete(r.hits, key) // не копим ключи неактивных пользователей
-	}
-	if len(h) >= r.limit {
-		r.hits[key] = h
-		metrics.RateLimited.Inc(r.name)
-		return false
-	}
-	r.hits[key] = append(h, now)
-	return true
-}
 
 func ensureOwner(ownerID, userID string, role domain.UserRole) error {
 	if ownerID == userID || role == domain.RoleAdmin || role == domain.RoleCurator {

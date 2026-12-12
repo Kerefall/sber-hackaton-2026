@@ -64,7 +64,7 @@ func (s *Service) ImportResume(ctx context.Context, userID string, in ResumeImpo
 		return nil, fmt.Errorf("%w: текст должен быть в кодировке UTF-8", domain.ErrValidation)
 	}
 	// разбор вызывает LLM — общий лимит с сообщениями чата
-	if !s.limiter.Allow(userID) {
+	if !s.limiter.Allow(ctx, userID) {
 		return nil, domain.ErrRateLimited
 	}
 	cat, p, skills, _, err := s.studentContext(ctx, userID)

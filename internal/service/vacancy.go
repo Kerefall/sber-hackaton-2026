@@ -106,7 +106,7 @@ func (s *Service) AnalyzeVacancy(ctx context.Context, userID string, in VacancyI
 		return a, nil
 	}
 	// разбор текста вызывает LLM — общий лимит с сообщениями чата
-	if !s.limiter.Allow(userID) {
+	if !s.limiter.Allow(ctx, userID) {
 		return nil, domain.ErrRateLimited
 	}
 	text := strings.TrimSpace(in.Text)

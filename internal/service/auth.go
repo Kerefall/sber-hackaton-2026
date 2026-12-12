@@ -63,7 +63,7 @@ var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("pulse-dummy-password"), b
 func (s *Service) Login(ctx context.Context, email, password string) (*AuthResult, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	// защита от перебора паролей: не больше 10 попыток на email за 10 минут
-	if !s.loginLimiter.Allow(email) {
+	if !s.loginLimiter.Allow(ctx, email) {
 		return nil, domain.ErrRateLimited
 	}
 	u, err := s.store.UserByEmail(ctx, email)

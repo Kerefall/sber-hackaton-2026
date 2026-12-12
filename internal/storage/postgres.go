@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -46,8 +47,36 @@ func (s *Store) Close() { s.pool.Close() }
 
 func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 
-// Migrate применяет встроенные SQL-миграции по порядку имён файлов.
+// WithAdvisoryLock выполняет fn, удерживая общую для всех экземпляров сервиса блокировку name
+// (pg_advisory_lock на отдельном соединении). Нужна там, где два сервера, запущенные одновременно,
+// не должны делать одно и то же: миграции, заполнение пустой базы демо-данными.
+func (s *Store) WithAdvisoryLock(ctx context.Context, name string, fn func() error) error {
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, "pulse:"+name); err != nil {
+		return fmt.Errorf("advisory lock %s: %w", name, err)
+	}
+	defer func() {
+		// разблокировка не должна зависеть от отменённого контекста запуска
+		uctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := conn.Exec(uctx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, "pulse:"+name); err != nil {
+			conn.Conn().Close(uctx) //nolint:errcheck // закрытое соединение снимает блокировку
+		}
+	}()
+	return fn()
+}
+
+// Migrate применяет встроенные SQL-миграции по порядку имён файлов. Несколько экземпляров,
+// стартующих одновременно, применяют их по очереди: второй увидит, что всё уже сделано.
 func (s *Store) Migrate(ctx context.Context) error {
+	return s.WithAdvisoryLock(ctx, "migrate", func() error { return s.migrate(ctx) })
+}
+
+func (s *Store) migrate(ctx context.Context) error {
 	if _, err := s.pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`); err != nil {
 		return err

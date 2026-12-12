@@ -20,6 +20,7 @@ type Config struct {
 	GenerateRateLimit int           // генераций траекторий за 10 минут на пользователя
 	MetricsToken      string        // если задан, /metrics требует Authorization: Bearer <token>
 	NotifyInterval    time.Duration // период фоновых напоминаний и дайджеста; 0 — выключено
+	RateLimitBackend  string        // postgres — общие лимиты для всех экземпляров; memory — в памяти процесса
 	Production        bool          // APP_ENV=production: строгие проверки секретов, без демо-паролей
 	SupportContacts   string
 
@@ -70,6 +71,7 @@ func Load() Config {
 		GenerateRateLimit: envInt("GENERATE_RATE_LIMIT", 5),
 		MetricsToken:      os.Getenv("METRICS_TOKEN"),
 		NotifyInterval:    envDuration("NOTIFY_INTERVAL", 15*time.Minute),
+		RateLimitBackend:  strings.ToLower(env("RATE_LIMIT_BACKEND", "postgres")),
 		Production:        strings.EqualFold(env("APP_ENV", "development"), "production"),
 		SupportContacts: env("SUPPORT_CONTACTS",
 			"Психологическая служба университета: psy@university.example, +7 (800) 000-00-00 (пн–пт 9:00–18:00). "+
@@ -104,6 +106,9 @@ func (c Config) Problems() []string {
 	}
 	if c.IntegrationKey == DevIntegrationKey || len(c.IntegrationKey) < 24 {
 		out = append(out, "INTEGRATION_API_KEY: задайте случайный ключ длиной от 24 символов")
+	}
+	if c.RateLimitBackend != "" && c.RateLimitBackend != "postgres" && c.RateLimitBackend != "memory" {
+		out = append(out, "RATE_LIMIT_BACKEND: допустимо postgres или memory")
 	}
 	for _, o := range c.CORSOrigins {
 		if strings.TrimSpace(o) == "*" {

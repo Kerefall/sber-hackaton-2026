@@ -169,7 +169,7 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 	if !utf8.ValidString(text) {
 		return nil, fmt.Errorf("%w: текст должен быть в кодировке UTF-8", domain.ErrValidation)
 	}
-	if !s.limiter.Allow(userID) {
+	if !s.limiter.Allow(ctx, userID) {
 		return nil, domain.ErrRateLimited
 	}
 	unlock := s.lockSession(sessionID)

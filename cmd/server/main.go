@@ -100,7 +100,9 @@ func run(log *slog.Logger) error {
 	svc := service.New(store, instrumented, cfg, log)
 
 	if cfg.SeedOnStart {
-		if err := seed.Run(ctx, store, svc, log, cfg.Production); err != nil {
+		// под общей блокировкой: два сервера, стартующие на пустой базе, не зальют демо-данные дважды
+		err := store.WithAdvisoryLock(ctx, "seed", func() error { return seed.Run(ctx, store, svc, log, cfg.Production) })
+		if err != nil {
 			return err
 		}
 	}
