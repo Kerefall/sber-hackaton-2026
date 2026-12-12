@@ -7,3 +7,6 @@ coverage.*
 .claude/hillclimb/**/traces/
 *.docx
 backups/
+
+# Материалы партнёра (Сбер): не публикуются, каталог собирается из них cmd/catalogbuild
+data/partner/

@@ -42,7 +42,14 @@ curl -sf -X PATCH "$B/trajectories/$TRAJ" -H "$H" -H 'Content-Type: application/
   | json 'd.pace.status' >/dev/null || fail accept
 post "/trajectories/$TRAJ/rebuild" '{"reason":"progress"}' | json 'd.trajectory.id' >/dev/null || fail rebuild
 
-EV=$(get /catalog/events | json 'd[0].id') || fail events
+# В каталоге партнёра мероприятий нет: если список пуст, методист заводит встречу через админку
+EV=$(get /catalog/events | json 'd.length ? d[0].id : undefined') || {
+  MT=$(curl -sf -X POST "$B/auth/login" -H 'Content-Type: application/json' \
+    -d '{"email":"methodist@pulse.local","password":"methodist12345"}' | json 'd.token') || fail methodist-login
+  EV=$(printf '%s' '{"title":"Смоук: встреча с экспертом","kind":"meetup","starts_at":"2031-01-15T15:00:00Z","format":"online","capacity":10,"skills":["sql"]}' \
+    | curl -sf -X POST "$B/admin/catalog/events" -H "Authorization: Bearer $MT" -H 'Content-Type: application/json' --data-binary @- \
+    | json 'd.item.id') || fail event-create
+}
 post "/events/$EV/registration" '' | json 'd.status' | grep -Eq '^(registered|waitlisted)$' || fail register
 get /me/events | json 'd.registrations.length' >/dev/null || fail my-events
 get /me/digest | json 'd.text' >/dev/null || fail digest

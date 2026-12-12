@@ -1,4 +1,9 @@
-// Package seed наполняет пустую базу демонстрационным каталогом и тестовыми пользователями.
+// Package seed наполняет пустую базу каталогом и тестовыми пользователями.
+//
+// Каталогов два (переменная SEED_CATALOG):
+//   - sber (по умолчанию) — собран cmd/catalogbuild из материалов партнёра: 36 стажировок Сбера
+//     с требованиями из «Должностных» и 618 материалов раздела «Развитие»;
+//   - demo — прежний учебный каталог с вымышленными курсами, мероприятиями и вакансиями.
 package seed
 
 import (
@@ -17,8 +22,22 @@ import (
 	"github.com/pulse/career-assistant/internal/storage"
 )
 
-//go:embed catalog.json
-var catalogJSON []byte
+//go:embed catalog_sber.json
+var catalogSber []byte
+
+//go:embed catalog_demo.json
+var catalogDemo []byte
+
+// CatalogJSON возвращает выбранный каталог: "sber" (по умолчанию) или "demo".
+func CatalogJSON(name string) ([]byte, error) {
+	switch name {
+	case "", "sber":
+		return catalogSber, nil
+	case "demo":
+		return catalogDemo, nil
+	}
+	return nil, fmt.Errorf("SEED_CATALOG=%q: допустимо sber или demo", name)
+}
 
 type seedEvent struct {
 	domain.Event
@@ -44,8 +63,12 @@ func Run(ctx context.Context, store *storage.Store, svc *service.Service, log *s
 		return err
 	}
 	if empty {
+		raw, err := CatalogJSON(os.Getenv("SEED_CATALOG"))
+		if err != nil {
+			return err
+		}
 		var f seedFile
-		if err := json.Unmarshal(catalogJSON, &f); err != nil {
+		if err := json.Unmarshal(raw, &f); err != nil {
 			return fmt.Errorf("seed json: %w", err)
 		}
 		payload := service.ImportPayload{Skills: f.Skills, Roles: f.Roles, Vacancies: f.Vacancies}
@@ -136,11 +159,20 @@ func env(k, def string) string {
 	return def
 }
 
-// OfflineCatalog собирает каталог из демо-данных без базы — для офлайн-проверок качества.
-// Вместо UUID используются внешние коды (r-data-analyst, c-sql-start…), даты мероприятий отсчитываются от now.
+// OfflineCatalog — демо-каталог без базы (см. OfflineCatalogNamed).
 func OfflineCatalog(now time.Time) (*matching.Catalog, error) {
+	return OfflineCatalogNamed("demo", now)
+}
+
+// OfflineCatalogNamed собирает каталог без базы — для офлайн-проверок качества.
+// Вместо UUID используются внешние коды (r-data-analyst, sber-r-java…), даты мероприятий отсчитываются от now.
+func OfflineCatalogNamed(name string, now time.Time) (*matching.Catalog, error) {
+	raw, err := CatalogJSON(name)
+	if err != nil {
+		return nil, err
+	}
 	var f seedFile
-	if err := json.Unmarshal(catalogJSON, &f); err != nil {
+	if err := json.Unmarshal(raw, &f); err != nil {
 		return nil, fmt.Errorf("seed json: %w", err)
 	}
 	probe := matching.NewCatalog(f.Skills, nil, nil, nil, nil)

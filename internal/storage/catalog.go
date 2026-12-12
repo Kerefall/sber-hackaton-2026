@@ -107,13 +107,13 @@ func (s *Store) DeleteRole(ctx context.Context, id string) error {
 
 // ---------- Курсы ----------
 
-const courseCols = `id, external_id, title, description, provider, format, level, duration_hours, skills, url, price, starts_at, is_active`
+const courseCols = `id, external_id, title, description, provider, format, level, duration_hours, skills, url, price, starts_at, is_active, kind`
 
 func scanCourse(row interface{ Scan(...any) error }) (*domain.Course, error) {
 	var c domain.Course
 	var ext *string
 	if err := row.Scan(&c.ID, &ext, &c.Title, &c.Description, &c.Provider, &c.Format, &c.Level, &c.DurationHours,
-		&c.Skills, &c.URL, &c.Price, &c.StartsAt, &c.IsActive); err != nil {
+		&c.Skills, &c.URL, &c.Price, &c.StartsAt, &c.IsActive, &c.Kind); err != nil {
 		return nil, mapErr(err)
 	}
 	c.ExternalID = deref(ext)
@@ -122,10 +122,10 @@ func scanCourse(row interface{ Scan(...any) error }) (*domain.Course, error) {
 
 func (s *Store) UpsertCourse(ctx context.Context, c *domain.Course) error {
 	args := []any{nullable(c.ExternalID), c.Title, c.Description, c.Provider, c.Format, c.Level, c.DurationHours,
-		nz(c.Skills), c.URL, c.Price, c.StartsAt, c.IsActive}
+		nz(c.Skills), c.URL, c.Price, c.StartsAt, c.IsActive, courseKind(c.Kind)}
 	if c.ID != "" {
 		tag, err := s.pool.Exec(ctx, `UPDATE courses SET external_id=$2, title=$3, description=$4, provider=$5, format=$6, level=$7,
-			duration_hours=$8, skills=$9, url=$10, price=$11, starts_at=$12, is_active=$13 WHERE id=$1`, append([]any{c.ID}, args...)...)
+			duration_hours=$8, skills=$9, url=$10, price=$11, starts_at=$12, is_active=$13, kind=$14 WHERE id=$1`, append([]any{c.ID}, args...)...)
 		if err != nil {
 			return mapErr(err)
 		}
@@ -135,10 +135,18 @@ func (s *Store) UpsertCourse(ctx context.Context, c *domain.Course) error {
 		return nil
 	}
 	return mapErr(s.pool.QueryRow(ctx, `INSERT INTO courses(external_id, title, description, provider, format, level, duration_hours,
-		skills, url, price, starts_at, is_active) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		skills, url, price, starts_at, is_active, kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 		ON CONFLICT (external_id) DO UPDATE SET title=EXCLUDED.title, description=EXCLUDED.description, provider=EXCLUDED.provider,
 		format=EXCLUDED.format, level=EXCLUDED.level, duration_hours=EXCLUDED.duration_hours, skills=EXCLUDED.skills, url=EXCLUDED.url,
-		price=EXCLUDED.price, starts_at=EXCLUDED.starts_at, is_active=EXCLUDED.is_active RETURNING id`, args...).Scan(&c.ID))
+		price=EXCLUDED.price, starts_at=EXCLUDED.starts_at, is_active=EXCLUDED.is_active, kind=EXCLUDED.kind RETURNING id`, args...).Scan(&c.ID))
+}
+
+// courseKind — тип материала по умолчанию: обычный курс.
+func courseKind(k string) string {
+	if k == "" {
+		return "course"
+	}
+	return k
 }
 
 func (s *Store) ListCourses(ctx context.Context) ([]domain.Course, error) {

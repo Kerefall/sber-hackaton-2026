@@ -139,6 +139,7 @@ type Course struct {
 	Description   string        `json:"description"`
 	Provider      string        `json:"provider"`
 	Format        string        `json:"format"` // online | offline | hybrid
+	Kind          string        `json:"kind"`   // course | article | video | audio
 	Level         string        `json:"level"`  // beginner | intermediate | advanced
 	DurationHours int           `json:"duration_hours"`
 	Skills        []CourseSkill `json:"skills"`
