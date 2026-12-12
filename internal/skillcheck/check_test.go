@@ -6,8 +6,10 @@ import (
 )
 
 func TestBankIsComplete(t *testing.T) {
-	want := []string{"business_analysis", "data_viz", "english", "excel", "git", "javascript", "linux", "marketing_analytics",
-		"project_management", "python", "sql", "statistics", "testing", "ux_research"}
+	want := []string{"accounting", "backend", "business_analysis", "copywriting", "data_viz", "english", "excel", "figma", "finance_basics",
+		"game_design", "git", "graphic_design", "hr_recruiting", "infosec", "javascript", "linux", "marketing_analytics", "ml", "networks",
+		"product_management", "project_management", "python", "react", "smm", "sql", "statistics", "teaching", "testing", "ui_design",
+		"ux_research", "video_editing"}
 	got := Skills()
 	if len(got) != len(want) {
 		t.Fatalf("навыки %v", got)
@@ -17,7 +19,7 @@ func TestBankIsComplete(t *testing.T) {
 			t.Fatalf("навыки %v, ожидали %v", got, want)
 		}
 	}
-	for _, q := range append(append([]Question(nil), bank...), bankMore...) {
+	for _, q := range allQuestions() {
 		if q.Skill+"-" != q.ID[:len(q.Skill)+1] {
 			t.Errorf("%s: id должен начинаться с навыка %s", q.ID, q.Skill)
 		}
@@ -122,7 +124,7 @@ func TestNormLetter(t *testing.T) {
 // Верный ответ не должен угадываться по длине: в составленных вручную тестах он часто самый
 // подробный. Допускаем не больше доли случайного выбора (1 из 4) и ни одного явного перекоса.
 func TestAnswerLengthDoesNotGiveAway(t *testing.T) {
-	all := append(append([]Question(nil), bank...), bankMore...)
+	all := allQuestions()
 	longest := 0
 	for _, q := range all {
 		l := func(s string) int { return len([]rune(s)) }

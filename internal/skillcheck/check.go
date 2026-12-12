@@ -54,7 +54,7 @@ var (
 )
 
 func init() {
-	all := append(append([]Question(nil), bank...), bankMore...)
+	all := allQuestions()
 	for i := range all {
 		q := &all[i]
 		if _, dup := byID[q.ID]; dup {
