@@ -10,6 +10,11 @@ info:
 
     Авторизация: `Authorization: Bearer <JWT>` (получить через /auth/login).
     Интеграции внешних систем: заголовок `X-API-Key`.
+
+    Роли: `student`; `curator` — карьерный консультант, работает со студентами (карточки, риски, заметки,
+    рассылки, выгрузки); `methodist` — методист: каталог, импорт, задачи навыков, свежесть каталога и
+    обезличенная аналитика по каталогу, без доступа к данным студентов; `admin` — всё, плюс пользователи
+    и эксперименты. Маршруты каталога и задач навыков открыты методисту, куратору и админу.
 servers:
   - url: http://localhost:8080
 tags:
@@ -1514,7 +1519,22 @@ paths:
       description: Профиль, беседы, траектории, записи, уведомления, портфолио, проверки навыков и т. д. одним согласованным снимком. Хеш пароля и другие секреты не выгружаются.
       responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { exported_at: { type: string, format: date-time }, note: { type: string }, data: { type: object, additionalProperties: { type: array, items: { type: object } } } } } } } } }
   /api/v1/admin/users:
-    post: { tags: [admin], description: Только admin — создание кураторов, responses: { '201': { description: Создано } } }
+    post:
+      tags: [admin]
+      description: Только admin — создание сотрудников и студентов.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, role]
+              properties:
+                email: { type: string }
+                password: { type: string, minLength: 8 }
+                full_name: { type: string }
+                role: { type: string, enum: [student, curator, methodist, admin] }
+      responses: { '201': { description: Создано }, '400': { description: Неизвестная роль или короткий пароль } }
   /api/v1/integrations/assessments:
     post:
       tags: [integrations]

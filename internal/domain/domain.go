@@ -21,9 +21,10 @@ var (
 type UserRole string
 
 const (
-	RoleStudent UserRole = "student"
-	RoleCurator UserRole = "curator" // карьерный консультант / методист
-	RoleAdmin   UserRole = "admin"
+	RoleStudent   UserRole = "student"
+	RoleCurator   UserRole = "curator"   // карьерный консультант: работает со студентами
+	RoleMethodist UserRole = "methodist" // методист: каталог и задачи навыков, без доступа к данным студентов
+	RoleAdmin     UserRole = "admin"
 )
 
 type User struct {

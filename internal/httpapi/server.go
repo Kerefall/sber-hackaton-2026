@@ -58,6 +58,11 @@ func (s *Server) Handler() http.Handler {
 		return s.requireAuth(s.requireRole(h, domain.RoleCurator, domain.RoleAdmin))
 	}
 	admin := func(h http.HandlerFunc) http.Handler { return s.requireAuth(s.requireRole(h, domain.RoleAdmin)) }
+	// content — каталог, задачи навыков и обезличенная аналитика: методист, куратор, админ.
+	// Персональные данные студентов (карточки, риски, заметки, рассылки, выгрузки) методисту недоступны.
+	content := func(h http.HandlerFunc) http.Handler {
+		return s.requireAuth(s.requireRole(h, domain.RoleMethodist, domain.RoleCurator, domain.RoleAdmin))
+	}
 	integration := func(h http.HandlerFunc) http.Handler { return s.requireAPIKey(h) }
 
 	mux.Handle("GET /api/v1/me", auth(s.me))
@@ -156,27 +161,27 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/feedback", auth(s.feedback))
 
 	// --- кабинет куратора / администратора ---
-	mux.Handle("GET /api/v1/admin/catalog/freshness", staff(s.catalogFreshness))
-	mux.Handle("GET /api/v1/admin/skill-questions", staff(s.listSkillQuestions))
-	mux.Handle("POST /api/v1/admin/skill-questions", staff(s.createSkillQuestion))
-	mux.Handle("POST /api/v1/admin/skill-questions/generate", staff(s.generateSkillQuestions))
-	mux.Handle("PATCH /api/v1/admin/skill-questions/{id}", staff(s.updateSkillQuestion))
-	mux.Handle("POST /api/v1/admin/skill-questions/{id}/review", staff(s.reviewSkillQuestion))
-	mux.Handle("POST /api/v1/admin/catalog/{kind}", staff(s.upsertCatalog))
-	mux.Handle("PUT /api/v1/admin/catalog/{kind}/{id}", staff(s.upsertCatalog))
-	mux.Handle("DELETE /api/v1/admin/catalog/{kind}/{id}", staff(s.deleteCatalog))
-	mux.Handle("POST /api/v1/admin/import", staff(s.importCatalog))
-	mux.Handle("POST /api/v1/admin/import/csv", staff(s.importCSV))
-	mux.Handle("GET /api/v1/admin/import/csv/template", staff(s.csvTemplate))
-	mux.Handle("GET /api/v1/admin/semantic/status", staff(s.semanticStatus))
+	mux.Handle("GET /api/v1/admin/catalog/freshness", content(s.catalogFreshness))
+	mux.Handle("GET /api/v1/admin/skill-questions", content(s.listSkillQuestions))
+	mux.Handle("POST /api/v1/admin/skill-questions", content(s.createSkillQuestion))
+	mux.Handle("POST /api/v1/admin/skill-questions/generate", content(s.generateSkillQuestions))
+	mux.Handle("PATCH /api/v1/admin/skill-questions/{id}", content(s.updateSkillQuestion))
+	mux.Handle("POST /api/v1/admin/skill-questions/{id}/review", content(s.reviewSkillQuestion))
+	mux.Handle("POST /api/v1/admin/catalog/{kind}", content(s.upsertCatalog))
+	mux.Handle("PUT /api/v1/admin/catalog/{kind}/{id}", content(s.upsertCatalog))
+	mux.Handle("DELETE /api/v1/admin/catalog/{kind}/{id}", content(s.deleteCatalog))
+	mux.Handle("POST /api/v1/admin/import", content(s.importCatalog))
+	mux.Handle("POST /api/v1/admin/import/csv", content(s.importCSV))
+	mux.Handle("GET /api/v1/admin/import/csv/template", content(s.csvTemplate))
+	mux.Handle("GET /api/v1/admin/semantic/status", content(s.semanticStatus))
 	mux.Handle("POST /api/v1/admin/semantic/reindex", admin(s.semanticReindex))
 	mux.Handle("GET /api/v1/admin/analytics/overview", staff(s.analyticsOverview))
-	mux.Handle("GET /api/v1/admin/analytics/roles", staff(s.analyticsRoles))
-	mux.Handle("GET /api/v1/admin/analytics/skill-gaps", staff(s.analyticsGaps))
-	mux.Handle("GET /api/v1/admin/analytics/demand", staff(s.analyticsDemand))
+	mux.Handle("GET /api/v1/admin/analytics/roles", content(s.analyticsRoles))
+	mux.Handle("GET /api/v1/admin/analytics/skill-gaps", content(s.analyticsGaps))
+	mux.Handle("GET /api/v1/admin/analytics/demand", content(s.analyticsDemand))
 	mux.Handle("GET /api/v1/admin/analytics/funnel", staff(s.analyticsFunnel))
-	mux.Handle("GET /api/v1/admin/analytics/coverage", staff(s.analyticsCoverage))
-	mux.Handle("GET /api/v1/admin/analytics/ratings", staff(s.analyticsRatings))
+	mux.Handle("GET /api/v1/admin/analytics/coverage", content(s.analyticsCoverage))
+	mux.Handle("GET /api/v1/admin/analytics/ratings", content(s.analyticsRatings))
 	mux.Handle("GET /api/v1/admin/analytics/outcomes", staff(s.analyticsOutcomes))
 	mux.Handle("GET /api/v1/admin/analytics/cohorts", staff(s.analyticsCohorts))
 	mux.Handle("GET /api/v1/admin/analytics/applications", staff(s.analyticsApplications))

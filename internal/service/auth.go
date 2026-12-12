@@ -114,9 +114,9 @@ func (s *Service) ListUsers(ctx context.Context, role string, limit, offset int)
 	return s.store.ListUsers(ctx, role, limit, offset)
 }
 
-// CreateStaff — создание куратора/админа администратором.
+// CreateStaff — создание куратора, методиста или админа администратором.
 func (s *Service) CreateStaff(ctx context.Context, email, password, fullName string, role domain.UserRole) (*domain.User, error) {
-	if role != domain.RoleCurator && role != domain.RoleAdmin && role != domain.RoleStudent {
+	if role != domain.RoleCurator && role != domain.RoleMethodist && role != domain.RoleAdmin && role != domain.RoleStudent {
 		return nil, fmt.Errorf("%w: неизвестная роль", domain.ErrValidation)
 	}
 	if len(password) < 8 {

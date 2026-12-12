@@ -115,10 +115,11 @@ go test ./...
 | Email | Пароль | Роль |
 |---|---|---|
 | `student@pulse.local` | `student12345` | студент с частично заполненным профилем и результатами теста soft skills |
-| `curator@pulse.local` | `curator12345` | карьерный консультант |
+| `curator@pulse.local` | `curator12345` | карьерный консультант: студенты, риски, заметки, рассылки, отчёты |
+| `methodist@pulse.local` | `methodist12345` | методист: каталог и задачи навыков, без доступа к данным студентов |
 | `admin@pulse.local` | `admin12345` | администратор |
 
-Пароли переопределяются через `SEED_STUDENT_PASSWORD`, `SEED_CURATOR_PASSWORD`, `SEED_ADMIN_PASSWORD`.
+Пароли переопределяются через `SEED_STUDENT_PASSWORD`, `SEED_CURATOR_PASSWORD`, `SEED_METHODIST_PASSWORD`, `SEED_ADMIN_PASSWORD`. Демо-пользователи создаются только в пустой базе; в существующей методиста создаёт администратор: `POST /api/v1/admin/users` с `"role": "methodist"`.
 
 ## LLM-провайдеры
 

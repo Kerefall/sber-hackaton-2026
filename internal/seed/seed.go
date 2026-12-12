@@ -81,6 +81,7 @@ func Run(ctx context.Context, store *storage.Store, svc *service.Service, log *s
 	}{
 		{"admin@pulse.local", env("SEED_ADMIN_PASSWORD", "admin12345"), "Администратор платформы", domain.RoleAdmin, os.Getenv("SEED_ADMIN_PASSWORD") != ""},
 		{"curator@pulse.local", env("SEED_CURATOR_PASSWORD", "curator12345"), "Карьерный консультант", domain.RoleCurator, os.Getenv("SEED_CURATOR_PASSWORD") != ""},
+		{"methodist@pulse.local", env("SEED_METHODIST_PASSWORD", "methodist12345"), "Методист каталога", domain.RoleMethodist, os.Getenv("SEED_METHODIST_PASSWORD") != ""},
 		{"student@pulse.local", env("SEED_STUDENT_PASSWORD", "student12345"), "Алина Демо", domain.RoleStudent, os.Getenv("SEED_STUDENT_PASSWORD") != ""},
 	}
 	var seeded []string
