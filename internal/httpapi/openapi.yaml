@@ -774,7 +774,7 @@ paths:
       requestBody:
         content:
           application/json:
-            schema: { type: object, required: [target_type, target_id, rating], properties: { target_type: { type: string, enum: [message, trajectory, step, role, course, event, vacancy] }, target_id: { type: string }, rating: { type: integer, enum: [-1, 1, 2, 3, 4, 5], description: '-1 / 1 — дизлайк / лайк; 2 — дизлайк, 3 — нейтрально, 4–5 — лайк' }, comment: { type: string, maxLength: 2000 } } }
+            schema: { type: object, required: [target_type, target_id], description: 'Ровно одно из полей vote, stars или rating', properties: { target_type: { type: string, enum: [message, trajectory, step, role, course, event, vacancy] }, target_id: { type: string }, vote: { type: string, enum: [like, dislike] }, stars: { type: integer, minimum: 1, maximum: 5, description: '1–2 — не нравится, 3 — нейтрально, 4–5 — нравится' }, rating: { type: integer, enum: [-1, 1, 2, 3, 4, 5], deprecated: true, description: 'Прежнее поле: -1 / 1 — голос, 2..5 — звёзды' }, comment: { type: string, maxLength: 2000 } } }
       responses: { '201': { description: 'Сохранено; effect — что изменится в подборе' } }
   /api/v1/interviews:
     get:

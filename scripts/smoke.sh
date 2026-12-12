@@ -57,7 +57,7 @@ IV=$(post /interviews "{}" | json 'd.questions.length===6 ? d.id : undefined') |
 post "/interviews/$IV/answers" '{"n":1,"text":"I study data analysis, built a SQL report for 3 shops and cut manual work by 40 percent."}' \
   | json 'JSON.stringify(d).includes("score") ? 1 : undefined' >/dev/null || fail interview-answer
 COURSE=$(get /catalog/courses | json 'd[0].id') || fail courses
-post /feedback "{\"target_type\":\"course\",\"target_id\":\"$COURSE\",\"rating\":-1}" | json 'd.effect' >/dev/null || fail feedback
+post /feedback "{\"target_type\":\"course\",\"target_id\":\"$COURSE\",\"vote\":\"dislike\"}" | json 'd.effect' >/dev/null || fail feedback
 get /me/telegram | json 'String(d.available)' >/dev/null || fail telegram-status
 get /me/calendar.ics | grep -q "BEGIN:VCALENDAR" || fail calendar
 get /me/export | json 'd.data.account.length' >/dev/null || fail export

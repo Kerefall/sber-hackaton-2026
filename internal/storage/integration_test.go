@@ -989,7 +989,16 @@ func TestIntegrationRatings(t *testing.T) {
 	}
 	fb := func(u, typ, id string, r int) {
 		t.Helper()
-		if err := s.AddFeedback(ctx, &domain.Feedback{UserID: u, TargetType: typ, TargetID: id, Rating: r}); err != nil {
+		scale, sign := "stars", 0 // так считает сервис: голос ±1, звёзды 1–2 / 3 / 4–5
+		switch {
+		case r == -1 || r == 1:
+			scale, sign = "vote", r
+		case r <= 2:
+			sign = -1
+		case r >= 4:
+			sign = 1
+		}
+		if err := s.AddFeedback(ctx, &domain.Feedback{UserID: u, TargetType: typ, TargetID: id, Rating: r, Scale: scale, Sign: sign}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1000,6 +1009,10 @@ func TestIntegrationRatings(t *testing.T) {
 	fb(u2, "course", courseID, -1)
 	fb(u2, "trajectory", tr.ID, -1) // чужая траектория — не учитывается
 	fb(u2, "role", roleID, 3)       // нейтрально — не учитывается
+	// база не принимает оценку вне шкалы
+	if err := s.AddFeedback(ctx, &domain.Feedback{UserID: u2, TargetType: "role", TargetID: roleID, Rating: 3, Scale: "vote", Sign: 1}); err == nil {
+		t.Fatal("голос 3 не должен сохраниться")
+	}
 
 	p1, err := s.RatingPrefs(ctx, u1)
 	if err != nil {

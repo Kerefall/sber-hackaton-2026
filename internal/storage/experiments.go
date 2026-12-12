@@ -126,11 +126,11 @@ type VariantStats struct {
 func (s *Store) ExperimentStats(ctx context.Context, expID string) ([]VariantStats, error) {
 	rows, err := s.pool.Query(ctx, `
 WITH ex AS (SELECT * FROM experiment_exposures WHERE experiment_id = $1),
-fb AS (SELECT DISTINCT ON (f.user_id, f.target_id) f.target_id, f.rating FROM feedback f
+fb AS (SELECT DISTINCT ON (f.user_id, f.target_id) f.target_id, f.sign FROM feedback f
         WHERE f.target_type IN ('message', 'trajectory') AND f.target_id IN (SELECT ref_id::text FROM ex)
         ORDER BY f.user_id, f.target_id, f.created_at DESC)
 SELECT ex.variant, count(DISTINCT ex.user_id), count(*), count(*) FILTER (WHERE ex.by_llm),
-  count(*) FILTER (WHERE fb.rating IN (1, 4, 5)), count(*) FILTER (WHERE fb.rating IN (-1, 2)),
+  count(*) FILTER (WHERE fb.sign = 1), count(*) FILTER (WHERE fb.sign = -1),
   count(*) FILTER (WHERE ex.ref_kind = 'message' AND EXISTS (
      SELECT 1 FROM chat_messages m JOIN chat_messages nx ON nx.session_id = m.session_id
       WHERE m.id = ex.ref_id AND nx.role = 'user' AND nx.created_at > m.created_at)),

@@ -407,13 +407,19 @@ type RatingPrefs struct {
 }
 
 type Feedback struct {
-	ID         string    `json:"id"`
-	UserID     string    `json:"user_id"`
-	TargetType string    `json:"target_type"` // message | trajectory | step | role
-	TargetID   string    `json:"target_id"`
-	Rating     int       `json:"rating"` // -1 | 1 или 1..5
-	Comment    string    `json:"comment"`
-	CreatedAt  time.Time `json:"created_at"`
+	ID         string `json:"id"`
+	UserID     string `json:"user_id"`
+	TargetType string `json:"target_type"` // message | trajectory | step | role | course | event | vacancy
+	TargetID   string `json:"target_id"`
+	// Оценка задаётся одним из способов: Vote ("like" | "dislike") или Stars (1..5).
+	// Rating — прежнее поле: -1 / 1 — голос, 2..5 — звёзды; в ответе — сохранённое значение шкалы.
+	Vote      string    `json:"vote,omitempty"`
+	Stars     int       `json:"stars,omitempty"`
+	Rating    int       `json:"rating"`
+	Scale     string    `json:"scale"` // vote | stars
+	Sign      int       `json:"sign"`  // -1 не нравится, 0 нейтрально, 1 нравится
+	Comment   string    `json:"comment"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type SafetyFlag struct {

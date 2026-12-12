@@ -470,8 +470,8 @@ func (s *Service) AddFeedback(ctx context.Context, f *domain.Feedback) (string, 
 	default:
 		return "", fmt.Errorf("%w: target_type: message|trajectory|step|role|course|event|vacancy", domain.ErrValidation)
 	}
-	if f.Rating < -1 || f.Rating > 5 || f.Rating == 0 {
-		return "", fmt.Errorf("%w: rating: -1 или 1 (не нравится / нравится), 2..5 — звёзды", domain.ErrValidation)
+	if err := normalizeFeedback(f); err != nil {
+		return "", err
 	}
 	if utf8.RuneCountInString(f.Comment) > 2000 {
 		return "", fmt.Errorf("%w: комментарий — до 2000 символов", domain.ErrValidation)
@@ -511,22 +511,82 @@ func (s *Service) AddFeedback(ctx context.Context, f *domain.Feedback) (string, 
 	if err := s.store.AddFeedback(ctx, f); err != nil {
 		return "", err
 	}
-	metrics.Feedback.Inc(f.TargetType, ratingSign(f.Rating))
-	return feedbackEffect(f.TargetType, title, f.Rating), nil
+	metrics.Feedback.Inc(f.TargetType, signName(f.Sign))
+	return feedbackEffect(f.TargetType, title, f.Sign), nil
 }
 
-func ratingSign(r int) string {
-	switch r {
-	case -1, 2:
+// normalizeFeedback приводит оценку к одной шкале и считает её знак.
+// Способы: vote ("like" | "dislike"), stars (1..5) или прежнее rating (-1 / 1 — голос, 2..5 — звёзды).
+// «1 из 5» передаётся через stars: 1 — это дизлайк.
+func normalizeFeedback(f *domain.Feedback) error {
+	given := 0
+	for _, ok := range []bool{f.Vote != "", f.Stars != 0, f.Rating != 0} {
+		if ok {
+			given++
+		}
+	}
+	if given != 1 {
+		return fmt.Errorf("%w: укажите одно из полей: vote (like | dislike), stars (1..5) или rating", domain.ErrValidation)
+	}
+	switch {
+	case f.Vote != "":
+		switch strings.ToLower(strings.TrimSpace(f.Vote)) {
+		case "like", "up", "+1":
+			f.Rating, f.Sign = 1, 1
+		case "dislike", "down", "-1":
+			f.Rating, f.Sign = -1, -1
+		default:
+			return fmt.Errorf("%w: vote — like или dislike", domain.ErrValidation)
+		}
+		f.Scale = "vote"
+	case f.Stars != 0:
+		if f.Stars < 1 || f.Stars > 5 {
+			return fmt.Errorf("%w: stars — от 1 до 5", domain.ErrValidation)
+		}
+		f.Rating, f.Scale, f.Sign = f.Stars, "stars", starsSign(f.Stars)
+	default:
+		switch {
+		case f.Rating == -1 || f.Rating == 1:
+			f.Scale, f.Sign = "vote", f.Rating
+		case f.Rating >= 2 && f.Rating <= 5:
+			f.Scale, f.Sign = "stars", starsSign(f.Rating)
+		default:
+			return fmt.Errorf("%w: rating: -1 или 1 (не нравится / нравится), 2..5 — звёзды; для «1 из 5» используйте stars", domain.ErrValidation)
+		}
+	}
+	f.Vote, f.Stars = "", 0
+	if f.Scale == "stars" {
+		f.Stars = f.Rating
+	} else if f.Sign > 0 {
+		f.Vote = "like"
+	} else {
+		f.Vote = "dislike"
+	}
+	return nil
+}
+
+func starsSign(stars int) int {
+	switch {
+	case stars <= 2:
+		return -1
+	case stars >= 4:
+		return 1
+	}
+	return 0
+}
+
+func signName(sign int) string {
+	switch sign {
+	case -1:
 		return "dislike"
-	case 1, 4, 5:
+	case 1:
 		return "like"
 	}
 	return "neutral"
 }
 
-func feedbackEffect(kind, title string, rating int) string {
-	sign := ratingSign(rating)
+func feedbackEffect(kind, title string, signValue int) string {
+	sign := signName(signValue)
 	if kind == "message" {
 		return "Спасибо! Оценки ответов помогают улучшать ассистента."
 	}

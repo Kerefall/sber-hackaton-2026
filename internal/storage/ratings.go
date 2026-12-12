@@ -6,26 +6,25 @@ import (
 	"github.com/pulse/career-assistant/internal/domain"
 )
 
-// Оценка → знак: −1 и 2 — «не нравится», 1, 4 и 5 — «нравится», 3 — нейтрально.
+// Знак оценки (sign) сервис считает при записи: голос — ±1, звёзды 1–2 — −1, 3 — 0, 4–5 — +1.
 // Оценки траекторий относятся к их роли, оценки шагов — к курсу, мероприятию или вакансии шага.
 // По каждому объекту действует последняя оценка студента.
 const ratedTargets = `
 WITH raw AS (
-  SELECT f.user_id, f.created_at, f.target_type AS kind, f.target_id AS id, f.rating FROM feedback f
+  SELECT f.user_id, f.created_at, f.target_type AS kind, f.target_id AS id, f.sign FROM feedback f
    WHERE f.target_type IN ('role', 'course', 'event', 'vacancy') AND ($1 = '' OR f.user_id::text = $1)
   UNION ALL
-  SELECT f.user_id, f.created_at, 'plan', t.role_id::text, f.rating FROM feedback f
+  SELECT f.user_id, f.created_at, 'plan', t.role_id::text, f.sign FROM feedback f
     JOIN trajectories t ON t.id::text = f.target_id AND t.user_id = f.user_id
    WHERE f.target_type = 'trajectory' AND t.role_id IS NOT NULL AND ($1 = '' OR f.user_id::text = $1)
   UNION ALL
-  SELECT f.user_id, f.created_at, ts.kind, ts.ref_id::text, f.rating FROM feedback f
+  SELECT f.user_id, f.created_at, ts.kind, ts.ref_id::text, f.sign FROM feedback f
     JOIN trajectory_steps ts ON ts.id::text = f.target_id
     JOIN trajectories t ON t.id = ts.trajectory_id AND t.user_id = f.user_id
    WHERE f.target_type = 'step' AND ts.kind IN ('course', 'event', 'vacancy') AND ts.ref_id IS NOT NULL AND ($1 = '' OR f.user_id::text = $1)
 ),
 last AS (
-  SELECT DISTINCT ON (user_id, kind, id) user_id, kind, id,
-         CASE WHEN rating IN (-1, 2) THEN -1 WHEN rating IN (1, 4, 5) THEN 1 ELSE 0 END AS sign
+  SELECT DISTINCT ON (user_id, kind, id) user_id, kind, id, sign
     FROM raw ORDER BY user_id, kind, id, created_at DESC
 )`
 
