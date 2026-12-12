@@ -141,6 +141,7 @@ func (i *Instrumented) Complete(ctx context.Context, req Request) (string, Usage
 	ctx, cancel := i.ctx(ctx)
 	defer cancel()
 	start := time.Now()
+	req = ScrubRequest(req) // персональные данные в модель не уходят
 	out, u, err := i.P.Complete(ctx, req)
 	if err == nil && strings.TrimSpace(out) == "" {
 		err = ErrEmpty
@@ -153,6 +154,7 @@ func (i *Instrumented) Stream(ctx context.Context, req Request, onDelta func(str
 	ctx, cancel := i.ctx(ctx)
 	defer cancel()
 	start := time.Now()
+	req = ScrubRequest(req) // персональные данные в модель не уходят
 	out, u, err := i.P.Stream(ctx, req, onDelta)
 	if err == nil && strings.TrimSpace(out) == "" {
 		// пустой ответ (бывает у локальных моделей) считаем сбоем — сработает ответ правилами
@@ -166,6 +168,7 @@ func (i *Instrumented) CompleteJSON(ctx context.Context, req Request, schema map
 	ctx, cancel := i.ctx(ctx)
 	defer cancel()
 	start := time.Now()
+	req = ScrubRequest(req) // персональные данные в модель не уходят
 	out, u, err := i.P.CompleteJSON(ctx, req, schema)
 	i.record(req, u, start, err)
 	return out, u, err
