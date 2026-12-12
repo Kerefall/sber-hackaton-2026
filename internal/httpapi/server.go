@@ -122,6 +122,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/v1/portfolio/{id}", auth(s.deletePortfolioItem))
 	mux.Handle("GET /api/v1/resume", auth(s.resume))
 	mux.Handle("GET /api/v1/outcomes", auth(s.listOutcomes))
+	mux.Handle("GET /api/v1/explain/{kind}/{id}", auth(s.explain))
 	mux.Handle("POST /api/v1/outcomes", auth(s.addOutcome))
 	mux.Handle("DELETE /api/v1/outcomes/{id}", auth(s.deleteOutcome))
 

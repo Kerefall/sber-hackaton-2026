@@ -922,6 +922,17 @@ paths:
       tags: [admin]
       description: 'Какие траектории приводят к результату: по видам итогов и по ролям (приняли план, получили стажировку/оффер/работу, в той же роли, медиана дней до итога, сколько шагов успели сделать).'
       responses: { '200': { description: Аналитика } }
+  /api/v1/explain/{kind}/{id}:
+    parameters:
+      - { name: kind, in: path, required: true, schema: { type: string, enum: [role, course, event, vacancy, step] } }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [profile]
+      description: '«Почему мне это предложили»: доводы за (plus), против (minus) и к сведению (info) по профилю студента — разрывы в навыках, интересы, формат, нагрузка, оценки студентов и его собственные оценки. Для шага траектории — ещё место в плане.'
+      responses:
+        '200': { description: 'kind, id, title, fit (high|medium|low), summary, reasons, for_role, step, gaps' }
+        '400': { description: Неизвестный вид }
+        '404': { description: Не найдено или чужой шаг }
   /api/v1/admin/catalog/{kind}:
     parameters: [{ name: kind, in: path, required: true, schema: { type: string, enum: [skills, roles, courses, events, vacancies] } }]
     post: { tags: [admin], description: 'Куратор/админ', responses: { '201': { description: 'Создано; unknown_skills — навыки вне справочника' } } }

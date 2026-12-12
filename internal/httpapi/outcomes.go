@@ -45,3 +45,13 @@ func (s *Server) analyticsOutcomes(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, res)
 }
+
+// explain — «почему мне это предложили»: роль, курс, мероприятие, вакансия или шаг траектории.
+func (s *Server) explain(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.Explain(r.Context(), claimsFrom(r).UserID, r.PathValue("kind"), r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}

@@ -110,3 +110,17 @@ func itemSign(p *Prefs, kind, id string) int {
 	}
 	return 0
 }
+
+// PersonalSign — личная оценка студента: role, plan, course, event, vacancy (+1, −1 или 0).
+func PersonalSign(p *Prefs, kind, id string) int {
+	if p == nil {
+		return 0
+	}
+	switch kind {
+	case "role":
+		return sign(p.Roles, id)
+	case "plan":
+		return sign(p.Plans, id)
+	}
+	return itemSign(p, kind, id)
+}
