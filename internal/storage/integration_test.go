@@ -931,3 +931,42 @@ func TestIntegrationInterviews(t *testing.T) {
 		t.Fatalf("список: %d", len(list))
 	}
 }
+
+// Факты для сигналов риска собираются одним запросом; отметка куратора сохраняется.
+func TestIntegrationRiskFacts(t *testing.T) {
+	s, ctx := needDB(t)
+	u := newUser(t, s, ctx)
+	cur := newUser(t, s, ctx)
+	tr := plan(u, "План", "proposed")
+	if err := s.SaveTrajectory(ctx, &tr); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.UpdateTrajectoryStatus(ctx, tr.ID, "active")
+	cs := &domain.ChatSession{UserID: u, Mode: "explore", Title: "x"}
+	_ = s.CreateSession(ctx, cs)
+	for i := 0; i < 3; i++ {
+		_ = s.AddMessage(ctx, &domain.ChatMessage{SessionID: cs.ID, Role: "user", Content: "привет"})
+	}
+	_ = s.AddSafetyFlag(ctx, &domain.SafetyFlag{UserID: u, SessionID: cs.ID, Category: "distress", Excerpt: "…"})
+
+	facts, err := s.RiskFacts(ctx, u)
+	if err != nil || len(facts) != 1 {
+		t.Fatalf("факты: %v %d", err, len(facts))
+	}
+	f := facts[0]
+	if f.UserMessages != 3 || f.ActiveTraj != 1 || !f.EverAccepted || f.OpenFlags != 1 || f.FlagCategories[0] != "distress" ||
+		time.Since(f.LastActivity) > time.Minute {
+		t.Fatalf("факты: %+v", f)
+	}
+	trajs, err := s.ActiveTrajectoriesOf(ctx, []string{u})
+	if err != nil || len(trajs[u]) != 1 || len(trajs[u][0].Steps) != 1 {
+		t.Fatalf("активные траектории: %v %+v", err, trajs)
+	}
+	if err := s.AckRisk(ctx, u, cur, "позвонил", []string{"distress:high"}); err != nil {
+		t.Fatal(err)
+	}
+	facts, _ = s.RiskFacts(ctx, u)
+	if facts[0].AckedAt == nil || facts[0].AckNote != "позвонил" || facts[0].AckSignals[0] != "distress:high" {
+		t.Fatalf("отметка: %+v", facts[0])
+	}
+}

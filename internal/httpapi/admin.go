@@ -182,3 +182,30 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 201, u)
 }
+
+func (s *Server) riskReport(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.RiskReport(r.Context(), r.URL.Query().Get("level"), r.URL.Query().Get("include_hidden") == "true")
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}
+
+func (s *Server) ackRisk(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Note string `json:"note"`
+	}
+	if r.ContentLength != 0 {
+		if err := decode(r, &in); err != nil {
+			writeError(w, err)
+			return
+		}
+	}
+	res, err := s.svc.AckRisk(r.Context(), claimsFrom(r).UserID, r.PathValue("id"), in.Note)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}

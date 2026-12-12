@@ -200,16 +200,24 @@ func (s *Store) listSteps(ctx context.Context, trajID string) ([]domain.Trajecto
 	defer rows.Close()
 	var out []domain.TrajectoryStep
 	for rows.Next() {
-		var st domain.TrajectoryStep
-		var ref *string
-		if err := rows.Scan(&st.ID, &st.TrajectoryID, &st.Order, &st.Kind, &ref, &st.Title, &st.Description, &st.Skills,
-			&st.WeekFrom, &st.WeekTo, &st.Status, &st.CompletedAt); err != nil {
+		st, err := scanStep(rows)
+		if err != nil {
 			return nil, err
 		}
-		st.RefID = deref(ref)
-		out = append(out, st)
+		out = append(out, *st)
 	}
 	return out, rows.Err()
+}
+
+func scanStep(row pgx.Row) (*domain.TrajectoryStep, error) {
+	var st domain.TrajectoryStep
+	var ref *string
+	if err := row.Scan(&st.ID, &st.TrajectoryID, &st.Order, &st.Kind, &ref, &st.Title, &st.Description, &st.Skills,
+		&st.WeekFrom, &st.WeekTo, &st.Status, &st.CompletedAt); err != nil {
+		return nil, err
+	}
+	st.RefID = deref(ref)
+	return &st, nil
 }
 
 // ReplaceTrajectory атомарно сохраняет перестроенную версию и архивирует старую со ссылкой на новую.

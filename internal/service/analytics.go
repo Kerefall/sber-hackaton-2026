@@ -104,6 +104,7 @@ type StudentCard struct {
 	Assessments  []domain.Assessment    `json:"assessments"`
 	Trajectories []domain.Trajectory    `json:"trajectories"`
 	Sessions     []domain.ChatSession   `json:"sessions"`
+	Risk         *StudentRisk           `json:"risk,omitempty"` // сигналы риска (если есть)
 }
 
 func (s *Service) StudentCard(ctx context.Context, userID string) (*StudentCard, error) {
@@ -127,5 +128,11 @@ func (s *Service) StudentCard(ctx context.Context, userID string) (*StudentCard,
 	if err != nil {
 		return nil, err
 	}
-	return &StudentCard{User: u, Profile: p, Assessments: as, Trajectories: ts, Sessions: ss}, nil
+	card := &StudentCard{User: u, Profile: p, Assessments: as, Trajectories: ts, Sessions: ss}
+	if u.Role == domain.RoleStudent {
+		if card.Risk, err = s.StudentRisk(ctx, userID); err != nil {
+			return nil, err
+		}
+	}
+	return card, nil
 }

@@ -163,6 +163,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/admin/safety-flags/{id}/resolve", staff(s.resolveFlag))
 	mux.Handle("GET /api/v1/admin/students", staff(s.listStudents))
 	mux.Handle("GET /api/v1/admin/students/{id}", staff(s.studentCard))
+	mux.Handle("GET /api/v1/admin/risks", staff(s.riskReport))
+	mux.Handle("POST /api/v1/admin/risks/{id}/ack", staff(s.ackRisk))
 	mux.Handle("GET /api/v1/admin/students/{id}/compare", staff(s.compareRolesForStudent))
 	mux.Handle("POST /api/v1/admin/users", admin(s.createUser))
 	mux.Handle("GET /api/v1/admin/events/{id}/registrations", staff(s.eventRegistrations))
