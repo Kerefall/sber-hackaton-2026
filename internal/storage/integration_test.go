@@ -1168,3 +1168,40 @@ func TestIntegrationStaleSteps(t *testing.T) {
 		t.Fatalf("после замены: %+v", after.Steps)
 	}
 }
+
+func TestIntegrationSkillQuestions(t *testing.T) {
+	s, ctx := needDB(t)
+	author, reviewer := newUser(t, s, ctx), newUser(t, s, ctx)
+	q := &SkillQuestion{Skill: "sql", Tier: 3, Topic: "Тема", Text: "Условие задачи достаточно длинное", Options: []string{"a", "b", "c", "d"},
+		Explain: "Пояснение", Source: "manual", AuthorID: author}
+	if err := s.AddSkillQuestion(ctx, q); err != nil {
+		t.Fatal(err)
+	}
+	if q.Status != "draft" || q.ID == "" {
+		t.Fatalf("черновик: %+v", q)
+	}
+	q.Text = "Исправленное условие задачи"
+	if err := s.UpdateSkillQuestionDraft(ctx, q); err != nil || q.Text != "Исправленное условие задачи" {
+		t.Fatalf("правка: %v %+v", err, q)
+	}
+	got, err := s.ReviewSkillQuestion(ctx, q.ID, "draft", "approved", reviewer, "")
+	if err != nil || got.Status != "approved" || got.ReviewerID != reviewer || got.ReviewedAt == nil {
+		t.Fatalf("одобрение: %v %+v", err, got)
+	}
+	if _, err := s.ReviewSkillQuestion(ctx, q.ID, "draft", "rejected", reviewer, "x"); err != domain.ErrConflict {
+		t.Fatalf("повторное решение: %v", err)
+	}
+	if err := s.UpdateSkillQuestionDraft(ctx, q); err != domain.ErrConflict {
+		t.Fatalf("правка одобренной: %v", err)
+	}
+	if _, err := s.ReviewSkillQuestion(ctx, "00000000-0000-0000-0000-000000000000", "draft", "approved", reviewer, ""); err != domain.ErrNotFound {
+		t.Fatalf("нет задачи: %v", err)
+	}
+	list, err := s.ListSkillQuestions(ctx, "approved", "sql", 100)
+	if err != nil || len(list) == 0 || list[0].Options[3] != "d" {
+		t.Fatalf("список: %v %+v", err, list)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE skill_questions SET tier = 7 WHERE id = $1`, q.ID); err == nil {
+		t.Fatal("tier вне 2..4 должен отклоняться")
+	}
+}

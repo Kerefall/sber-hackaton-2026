@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"sort"
 	"strings"
+	"sync/atomic"
 )
 
 // Question — задача из банка. Answer — индекс верного варианта в Options.
@@ -48,40 +49,117 @@ const (
 	MaxLevel = MaxTier // выше 4 задачами не подтверждается: уровень 5 — реальный опыт
 )
 
-var (
-	byID    = map[string]*Question{}
-	bySkill = map[string]map[int][]*Question{}
-)
+// index — банк задач: встроенные плюс одобренные методистом. Меняется целиком (атомарно),
+// поэтому попытки, начатые до обновления, проверяются без блокировок.
+type index struct {
+	byID    map[string]*Question
+	bySkill map[string]map[int][]*Question // только задачи, которые можно выдавать
+	extra   int
+}
+
+var current atomic.Pointer[index]
 
 func init() {
-	all := allQuestions()
-	for i := range all {
-		q := &all[i]
-		if _, dup := byID[q.ID]; dup {
-			panic("skillcheck: duplicate question " + q.ID)
-		}
+	builtin := allQuestions()
+	for i := range builtin {
+		q := &builtin[i]
 		if q.Answer < 0 || q.Answer >= len(q.Options) || q.Tier < MinTier || q.Tier > MaxTier {
 			panic("skillcheck: bad question " + q.ID)
 		}
-		byID[q.ID] = q
-		if bySkill[q.Skill] == nil {
-			bySkill[q.Skill] = map[int][]*Question{}
-		}
-		bySkill[q.Skill][q.Tier] = append(bySkill[q.Skill][q.Tier], q)
 	}
-	for skill, tiers := range bySkill {
+	ix := build(builtin, nil, nil)
+	if len(ix.byID) != len(builtin) {
+		panic("skillcheck: duplicate question id")
+	}
+	for skill, tiers := range ix.bySkill {
 		for t := MinTier; t <= MaxTier; t++ {
 			if len(tiers[t]) < PerTier {
 				panic(fmt.Sprintf("skillcheck: %s: на уровень %d нужно не меньше %d задач", skill, t, PerTier))
 			}
 		}
 	}
+	current.Store(ix)
+}
+
+func build(builtin, extra, retired []Question) *index {
+	ix := &index{byID: map[string]*Question{}, bySkill: map[string]map[int][]*Question{}, extra: len(extra)}
+	add := func(q *Question, selectable bool) {
+		if _, dup := ix.byID[q.ID]; dup {
+			return
+		}
+		ix.byID[q.ID] = q
+		if !selectable {
+			return
+		}
+		if ix.bySkill[q.Skill] == nil {
+			ix.bySkill[q.Skill] = map[int][]*Question{}
+		}
+		ix.bySkill[q.Skill][q.Tier] = append(ix.bySkill[q.Skill][q.Tier], q)
+	}
+	for i := range builtin {
+		add(&builtin[i], true)
+	}
+	for i := range extra {
+		add(&extra[i], true)
+	}
+	// снятые задачи не выдаются, но начатые с ними попытки проверяются
+	for i := range retired {
+		add(&retired[i], false)
+	}
+	// навык без полного набора задач на каждый уровень не выдаётся
+	for skill, tiers := range ix.bySkill {
+		for t := MinTier; t <= MaxTier; t++ {
+			if len(tiers[t]) < PerTier {
+				delete(ix.bySkill, skill)
+				break
+			}
+		}
+	}
+	return ix
+}
+
+// SetExtra подключает задачи, одобренные методистом (approved), и снятые с выдачи (retired).
+// Некорректные задачи пропускаются; возвращает число подключённых.
+func SetExtra(approved, retired []Question) int {
+	ok := func(in []Question) []Question {
+		out := make([]Question, 0, len(in))
+		for _, q := range in {
+			if len(Validate(q, nil).Errors) == 0 {
+				out = append(out, q)
+			}
+		}
+		return out
+	}
+	a := ok(approved)
+	current.Store(build(allQuestions(), a, ok(retired)))
+	return len(a)
+}
+
+// Count — сколько задач выдаётся по навыку на каждом уровне.
+func Count(skill string) map[int]int {
+	out := map[int]int{}
+	for t, qs := range current.Load().bySkill[skill] {
+		out[t] = len(qs)
+	}
+	return out
+}
+
+// Builtin — встроенные задачи навыка (для проверки дублей).
+func Builtin(skill string) []Question {
+	var out []Question
+	for _, q := range allQuestions() {
+		if q.Skill == skill {
+			out = append(out, q)
+		}
+	}
+	return out
 }
 
 // Skills — навыки, для которых есть задачи (по алфавиту).
 func Skills() []string {
-	out := make([]string, 0, len(bySkill))
-	for s := range bySkill {
+	ix := current.Load()
+	out := make([]string, 0, len(ix.bySkill))
+	for s := range ix.bySkill {
 		out = append(out, s)
 	}
 	sort.Strings(out)
@@ -89,7 +167,7 @@ func Skills() []string {
 }
 
 // Has сообщает, можно ли подтвердить навык задачами.
-func Has(skill string) bool { _, ok := bySkill[skill]; return ok }
+func Has(skill string) bool { _, ok := current.Load().bySkill[skill]; return ok }
 
 // Size — сколько задач в одной попытке.
 func Size() int { return PerTier * (MaxTier - MinTier + 1) }
@@ -97,7 +175,7 @@ func Size() int { return PerTier * (MaxTier - MinTier + 1) }
 // Pick выбирает задачи для новой попытки: по PerTier каждого уровня, от простых к сложным,
 // варианты перемешаны.
 func Pick(skill string, rnd *rand.Rand) []Item {
-	tiers := bySkill[skill]
+	tiers := current.Load().bySkill[skill]
 	var out []Item
 	for t := MinTier; t <= MaxTier; t++ {
 		qs := append([]*Question(nil), tiers[t]...)
@@ -111,9 +189,10 @@ func Pick(skill string, rnd *rand.Rand) []Item {
 
 // View — задачи попытки без ответов.
 func View(items []Item) []QuestionView {
+	ix := current.Load()
 	out := make([]QuestionView, 0, len(items))
 	for _, it := range items {
-		q := byID[it.QID]
+		q := ix.byID[it.QID]
 		if q == nil {
 			continue
 		}
@@ -161,8 +240,9 @@ type Result struct {
 func Grade(items []Item, answers map[string]string) Result {
 	res := Result{Questions: []Graded{}, WeakTopics: []string{}}
 	tiers := map[int]*TierResult{}
+	ix := current.Load()
 	for _, it := range items {
-		q := byID[it.QID]
+		q := ix.byID[it.QID]
 		if q == nil {
 			continue
 		}

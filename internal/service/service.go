@@ -96,6 +96,9 @@ func (s *Service) ReloadCatalog(ctx context.Context) (*matching.Catalog, error) 
 		rm[r.Kind+":"+r.ID] = matching.Rating{Likes: r.Likes, Dislikes: r.Dislikes}
 	}
 	c.SetRatings(rm)
+	if err := s.reloadSkillBank(ctx); err != nil {
+		s.log.Warn("skill bank reload", "err", err) // банк остаётся прежним
+	}
 	s.catalog.Store(c)
 	if s.sem != nil {
 		s.sem.TriggerSync(c) // инкрементально: пересчитываются только изменённые элементы

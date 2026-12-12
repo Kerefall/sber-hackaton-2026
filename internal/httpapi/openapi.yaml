@@ -1010,6 +1010,74 @@ paths:
       responses:
         '200': { description: 'trajectory, stale (с applied: replaced | skipped), replaced, skipped, message' }
         '409': { description: Траектория в архиве или завершена }
+  /api/v1/admin/skill-questions:
+    get:
+      tags: [admin]
+      description: 'Задачи навыков от методистов с автоматической проверкой (check.errors блокируют одобрение, check.warnings — повод исправить: подсказка длиной ответа, «все перечисленные», похожая задача). При фильтре по навыку — coverage: сколько задач каждого уровня сейчас в выдаче.'
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [draft, approved, rejected, retired] } }
+        - { name: skill, in: query, schema: { type: string } }
+      responses:
+        '200': { description: 'items: [задача + skill_name + check], coverage' }
+    post:
+      tags: [admin]
+      description: Черновик задачи, написанный вручную. Только профессиональные навыки справочника.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [skill, tier, text, options, answer]
+              properties:
+                skill: { type: string }
+                tier: { type: integer, enum: [2, 3, 4] }
+                topic: { type: string }
+                text: { type: string }
+                options: { type: array, items: { type: string }, minItems: 4, maxItems: 4 }
+                answer: { type: integer, minimum: 0, maximum: 3 }
+                explain: { type: string }
+      responses:
+        '201': { description: Черновик с результатом проверки }
+        '400': { description: Неизвестный или мягкий навык, слишком длинный текст }
+  /api/v1/admin/skill-questions/generate:
+    post:
+      tags: [admin]
+      description: 'Черновики задач от языковой модели (до 5 за раз, темы не повторяют существующие). В банк попадают только после одобрения. С LLM_PROVIDER=mock — 409.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [skill, tier]
+              properties: { skill: { type: string }, tier: { type: integer, enum: [2, 3, 4] }, count: { type: integer, minimum: 1, maximum: 5 } }
+      responses:
+        '201': { description: 'items: черновики с проверкой' }
+        '409': { description: Модель не подключена или не ответила }
+        '429': { description: Лимит запросов }
+  /api/v1/admin/skill-questions/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    patch:
+      tags: [admin]
+      description: Правка черновика (навык не меняется). Одобренные и отклонённые не правятся — 409.
+      responses:
+        '200': { description: Черновик с проверкой }
+        '409': { description: Не черновик }
+  /api/v1/admin/skill-questions/{id}/review:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    post:
+      tags: [admin]
+      description: 'Решение методиста. approve — в банк сразу (на других экземплярах — в течение 5 минут); нельзя при ошибках проверки, а при замечаниях нужен комментарий. reject — с обязательным комментарием. retire — снять одобренную из выдачи (начатые попытки проверяются).'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties: { decision: { type: string, enum: [approve, reject, retire] }, note: { type: string } }
+      responses:
+        '200': { description: Задача в новом статусе }
+        '400': { description: Ошибки проверки или нет комментария }
+        '409': { description: Задача уже в другом статусе }
   /api/v1/admin/catalog/freshness:
     get:
       tags: [admin]

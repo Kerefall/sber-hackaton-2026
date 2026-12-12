@@ -153,6 +153,11 @@ func (s *Server) Handler() http.Handler {
 
 	// --- кабинет куратора / администратора ---
 	mux.Handle("GET /api/v1/admin/catalog/freshness", staff(s.catalogFreshness))
+	mux.Handle("GET /api/v1/admin/skill-questions", staff(s.listSkillQuestions))
+	mux.Handle("POST /api/v1/admin/skill-questions", staff(s.createSkillQuestion))
+	mux.Handle("POST /api/v1/admin/skill-questions/generate", staff(s.generateSkillQuestions))
+	mux.Handle("PATCH /api/v1/admin/skill-questions/{id}", staff(s.updateSkillQuestion))
+	mux.Handle("POST /api/v1/admin/skill-questions/{id}/review", staff(s.reviewSkillQuestion))
 	mux.Handle("POST /api/v1/admin/catalog/{kind}", staff(s.upsertCatalog))
 	mux.Handle("PUT /api/v1/admin/catalog/{kind}/{id}", staff(s.upsertCatalog))
 	mux.Handle("DELETE /api/v1/admin/catalog/{kind}/{id}", staff(s.deleteCatalog))

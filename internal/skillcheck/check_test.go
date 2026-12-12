@@ -2,6 +2,7 @@ package skillcheck
 
 import (
 	"math/rand/v2"
+	"strings"
 	"testing"
 )
 
@@ -141,5 +142,60 @@ func TestAnswerLengthDoesNotGiveAway(t *testing.T) {
 	}
 	if longest*4 > len(all) {
 		t.Errorf("верный ответ самый длинный в %d задачах из %d — больше, чем при случайном выборе", longest, len(all))
+	}
+}
+
+func validQ() Question {
+	return Question{ID: "x-1", Skill: "sql", Tier: 3, Topic: "Оконные функции",
+		Text:    "Какая функция пронумерует строки внутри каждой группы по порядку?",
+		Options: []string{"ROW_NUMBER() OVER (PARTITION BY g ORDER BY t)", "COUNT(*) OVER () без разбиения на группы", "RANK() без указания порядка сортировки", "GROUP BY g с сортировкой ORDER BY t"},
+		Answer:  0, Explain: "ROW_NUMBER с PARTITION BY нумерует строки заново в каждой группе."}
+}
+
+func TestValidate(t *testing.T) {
+	if r := Validate(validQ(), Builtin("sql")); !r.OK() || len(r.Warnings) != 0 {
+		t.Fatalf("корректная задача: %+v", r)
+	}
+	q := validQ()
+	q.Options = []string{"A", "a", "B"}
+	q.Answer = 5
+	if r := Validate(q, nil); len(r.Errors) < 3 {
+		t.Fatalf("ожидали ошибки: 3 варианта, дубль, нет ответа: %+v", r)
+	}
+	q = validQ()
+	q.Options[0] = "ROW_NUMBER() OVER (PARTITION BY g ORDER BY t) — нумерует строки в каждой группе отдельно, начиная с единицы"
+	if r := Validate(q, nil); !r.OK() || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "длиннее") {
+		t.Fatalf("ожидали предупреждение о длине: %+v", r)
+	}
+	b := Builtin("sql")[0]
+	q = validQ()
+	q.Text = "  " + strings.ToUpper(b.Text)
+	if r := Validate(q, Builtin("sql")); r.OK() {
+		t.Fatalf("дубль встроенной задачи не пойман: %+v", r)
+	}
+}
+
+func TestSetExtraAddsAndRetires(t *testing.T) {
+	defer SetExtra(nil, nil)
+	before := Count("sql")[3]
+	extra := validQ()
+	if n := SetExtra([]Question{extra}, nil); n != 1 || Count("sql")[3] != before+1 {
+		t.Fatalf("задача не подключена: %d %v", n, Count("sql"))
+	}
+	// снятая задача не выдаётся, но проверяется в начатой попытке
+	SetExtra(nil, []Question{extra})
+	if Count("sql")[3] != before {
+		t.Fatalf("снятая задача выдаётся: %v", Count("sql"))
+	}
+	g := Grade([]Item{{QID: extra.ID, Perm: []int{0, 1, 2, 3}}}, map[string]string{extra.ID: "A"})
+	if g.Correct != 1 {
+		t.Fatalf("снятая задача не проверяется: %+v", g)
+	}
+	// неполный набор по новому навыку не делает навык доступным
+	q := validQ()
+	q.ID, q.Skill = "x-2", "new_skill"
+	SetExtra([]Question{q}, nil)
+	if Has("new_skill") {
+		t.Fatal("навык без полного набора задач стал доступен")
 	}
 }
