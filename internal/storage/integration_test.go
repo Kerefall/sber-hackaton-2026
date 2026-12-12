@@ -1,0 +1,480 @@
+package storage
+
+// Интеграционные тесты на настоящем PostgreSQL (с pgvector). Запускаются, только если задан
+// PULSE_TEST_DATABASE_URL — строка подключения с правом CREATE DATABASE. Для прогона создаётся
+// отдельная временная база, после тестов она удаляется; рабочие данные не затрагиваются.
+//
+//	PULSE_TEST_DATABASE_URL=postgres://pulse:pulse@localhost:5432/pulse?sslmode=disable go test ./internal/storage/
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/pulse/career-assistant/internal/domain"
+)
+
+var itStore *Store
+
+func TestMain(m *testing.M) {
+	os.Exit(runMain(m))
+}
+
+func runMain(m *testing.M) int {
+	admin := os.Getenv("PULSE_TEST_DATABASE_URL")
+	if admin == "" {
+		return m.Run() // интеграционные тесты пропустятся
+	}
+	ctx := context.Background()
+	u, err := url.Parse(admin)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "PULSE_TEST_DATABASE_URL: нужен URL вида postgres://user:pass@host:port/db:", err)
+		return 1
+	}
+	name := fmt.Sprintf("pulse_it_%d_%d", os.Getpid(), time.Now().UnixNano()%1_000_000)
+	conn, err := pgx.Connect(ctx, admin)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "connect:", err)
+		return 1
+	}
+	defer conn.Close(ctx)
+	if _, err := conn.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+		fmt.Fprintln(os.Stderr, "create database:", err)
+		return 1
+	}
+	defer conn.Exec(ctx, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)") //nolint:errcheck
+
+	u.Path = "/" + name
+	itStore, err = New(ctx, u.String())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "open:", err)
+		return 1
+	}
+	defer itStore.Close()
+	if err := itStore.Migrate(ctx); err != nil {
+		fmt.Fprintln(os.Stderr, "migrate:", err)
+		return 1
+	}
+	return m.Run()
+}
+
+func needDB(t *testing.T) (*Store, context.Context) {
+	t.Helper()
+	if itStore == nil {
+		t.Skip("PULSE_TEST_DATABASE_URL не задан — интеграционный тест пропущен")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	t.Cleanup(cancel)
+	return itStore, ctx
+}
+
+var userSeq struct {
+	sync.Mutex
+	n int
+}
+
+func newUser(t *testing.T, s *Store, ctx context.Context) string {
+	t.Helper()
+	userSeq.Lock()
+	userSeq.n++
+	n := userSeq.n
+	userSeq.Unlock()
+	u := &domain.User{Email: fmt.Sprintf("it%d_%d@test.local", n, time.Now().UnixNano()), PasswordHash: "x", FullName: "Тест", Role: domain.RoleStudent}
+	if err := s.CreateUser(ctx, u); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	return u.ID
+}
+
+func newEvent(t *testing.T, s *Store, ctx context.Context, capacity int, startsIn time.Duration) string {
+	t.Helper()
+	e := &domain.Event{Title: "Встреча с экспертом", Kind: "meetup", StartsAt: time.Now().Add(startsIn), DurationMin: 60, Format: "online", Capacity: capacity}
+	if err := s.UpsertEvent(ctx, e); err != nil {
+		t.Fatalf("event: %v", err)
+	}
+	return e.ID
+}
+
+func TestIntegrationMigrateIsIdempotent(t *testing.T) {
+	s, ctx := needDB(t)
+	if err := s.Migrate(ctx); err != nil {
+		t.Fatalf("повторная миграция: %v", err)
+	}
+	var n int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	files, _ := migrationsFS.ReadDir("migrations")
+	if n != len(files) {
+		t.Fatalf("применено %d миграций из %d", n, len(files))
+	}
+}
+
+func TestIntegrationCreateUserAndSafeErrors(t *testing.T) {
+	s, ctx := needDB(t)
+	u := &domain.User{Email: "Dup@Test.local", PasswordHash: "x", FullName: "A", Role: domain.RoleStudent}
+	if err := s.CreateUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetProfile(ctx, u.ID); err != nil {
+		t.Fatalf("профиль должен создаваться вместе с пользователем: %v", err)
+	}
+	err := s.CreateUser(ctx, &domain.User{Email: "Dup@Test.local", PasswordHash: "x", Role: domain.RoleStudent})
+	if !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("дубликат email: ожидали ErrConflict, получили %v", err)
+	}
+	if !strings.Contains(err.Error(), "email уже существует") || strings.Contains(err.Error(), "users_email_key") {
+		t.Fatalf("текст ошибки раскрывает детали базы или непонятен: %q", err.Error())
+	}
+	if _, err := s.UserByID(ctx, "not-a-uuid"); !errors.Is(err, domain.ErrValidation) || strings.Contains(err.Error(), "uuid") {
+		t.Fatalf("некорректный id: %v", err)
+	}
+	if _, err := s.UserByID(ctx, "00000000-0000-0000-0000-000000000000"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("нет пользователя: %v", err)
+	}
+	if _, err := s.AddPortfolioItem(ctx, &domain.PortfolioItem{UserID: "00000000-0000-0000-0000-000000000000", Kind: "project", Title: "x", OccurredAt: time.Now()}); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("внешний ключ: ожидали ErrValidation, получили %v", err)
+	}
+}
+
+// Параллельные изменения профиля не теряют друг друга (SELECT … FOR UPDATE).
+func TestIntegrationConcurrentProfileUpdates(t *testing.T) {
+	s, ctx := needDB(t)
+	uid := newUser(t, s, ctx)
+	const n = 20
+	var wg sync.WaitGroup
+	errs := make(chan error, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, err := s.UpdateProfile(ctx, uid, func(p *domain.StudentProfile) error {
+				p.Skills = append(p.Skills, domain.SkillLevel{Skill: fmt.Sprintf("s%02d", i), Level: 1})
+				return nil
+			})
+			errs <- err
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := s.GetProfile(ctx, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Skills) != n {
+		t.Fatalf("после %d параллельных правок в профиле %d навыков — изменения потерялись", n, len(p.Skills))
+	}
+	// ошибка внутри fn откатывает транзакцию
+	_, err = s.UpdateProfile(ctx, uid, func(p *domain.StudentProfile) error {
+		p.City = "Казань"
+		return domain.ErrValidation
+	})
+	if !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("ошибка fn должна вернуться: %v", err)
+	}
+	if p, _ = s.GetProfile(ctx, uid); p.City != "" {
+		t.Fatalf("изменение после ошибки сохранилось: %q", p.City)
+	}
+}
+
+// Прирост за курс начисляется ровно один раз, даже при одновременных запросах.
+func TestIntegrationCreditCourseOnce(t *testing.T) {
+	s, ctx := needDB(t)
+	uid := newUser(t, s, ctx)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	credited := 0
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ok, err := s.CreditCourse(ctx, uid, "course-sql", func(p *domain.StudentProfile) error {
+				p.Skills = append(p.Skills, domain.SkillLevel{Skill: "sql", Level: 1, Source: "course"})
+				return nil
+			})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if ok {
+				mu.Lock()
+				credited++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	p, _ := s.GetProfile(ctx, uid)
+	if credited != 1 || len(p.Skills) != 1 {
+		t.Fatalf("начислено %d раз, навыков в профиле %d; ожидали 1 и 1", credited, len(p.Skills))
+	}
+}
+
+// 15 одновременных записей на 3 места: 3 участника и очередь 1..12 без повторов.
+func TestIntegrationEventWaitlist(t *testing.T) {
+	s, ctx := needDB(t)
+	ev := newEvent(t, s, ctx, 3, 48*time.Hour)
+	users := make([]string, 15)
+	for i := range users {
+		users[i] = newUser(t, s, ctx)
+	}
+	var wg sync.WaitGroup
+	for _, uid := range users {
+		wg.Add(1)
+		go func(uid string) {
+			defer wg.Done()
+			if _, err := s.RegisterForEvent(ctx, ev, uid, time.Now()); err != nil {
+				t.Error(err)
+			}
+		}(uid)
+	}
+	wg.Wait()
+	reg, wait, err := s.EventCounts(ctx, ev)
+	if err != nil || reg != 3 || wait != 12 {
+		t.Fatalf("записано %d, в очереди %d (%v); ожидали 3 и 12", reg, wait, err)
+	}
+	var positions []int
+	var registered []string
+	for _, uid := range users {
+		r, err := s.GetRegistration(ctx, ev, uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Status == "waitlisted" {
+			positions = append(positions, r.Position)
+		} else {
+			registered = append(registered, uid)
+		}
+	}
+	sort.Ints(positions)
+	for i, p := range positions {
+		if p != i+1 {
+			t.Fatalf("места в очереди %v — ожидали 1..12 без повторов", positions)
+		}
+	}
+
+	// повторная запись идемпотентна
+	again, err := s.RegisterForEvent(ctx, ev, registered[0], time.Now())
+	if err != nil || again.Status != "registered" {
+		t.Fatalf("повторная запись: %v %v", again, err)
+	}
+
+	// отмена участника переводит первого из очереди и создаёт ему уведомление в той же транзакции
+	var first string
+	for _, uid := range users {
+		if r, _ := s.GetRegistration(ctx, ev, uid); r.Status == "waitlisted" && r.Position == 1 {
+			first = uid
+		}
+	}
+	promoted, err := s.CancelRegistration(ctx, ev, registered[0], func(title string, at time.Time) domain.Notification {
+		return domain.Notification{Kind: "event_seat", Title: "Освободилось место: " + title, DedupKey: "it-seat-" + ev}
+	})
+	if err != nil || promoted == nil || promoted.UserID != first {
+		t.Fatalf("перевели %v (%v), ожидали первого в очереди %s", promoted, err, first)
+	}
+	list, unread, err := s.ListNotifications(ctx, first, true, 10)
+	if err != nil || unread != 1 || len(list) != 1 || list[0].Kind != "event_seat" {
+		t.Fatalf("уведомление о месте: %v unread=%d %v", list, unread, err)
+	}
+	if reg, wait, _ = s.EventCounts(ctx, ev); reg != 3 || wait != 11 {
+		t.Fatalf("после отмены: записано %d, в очереди %d; ожидали 3 и 11", reg, wait)
+	}
+	if _, err := s.CancelRegistration(ctx, ev, registered[0], nil); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("повторная отмена: ожидали ErrNotFound, получили %v", err)
+	}
+	// вернувшийся после отмены встаёт в конец очереди
+	back, err := s.RegisterForEvent(ctx, ev, registered[0], time.Now())
+	if err != nil || back.Status != "waitlisted" || back.Position != 12 {
+		t.Fatalf("повторная запись после отмены: %+v %v; ожидали место 12", back, err)
+	}
+
+	// посещение
+	att, err := s.SetAttendance(ctx, ev, first, true)
+	if err != nil || att.Status != "attended" {
+		t.Fatalf("посещение: %v %v", att, err)
+	}
+	if _, err := s.SetAttendance(ctx, ev, back.UserID, true); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("посещение из очереди должно отклоняться: %v", err)
+	}
+}
+
+func TestIntegrationPastEventRejected(t *testing.T) {
+	s, ctx := needDB(t)
+	ev := newEvent(t, s, ctx, 0, -time.Hour)
+	if _, err := s.RegisterForEvent(ctx, ev, newUser(t, s, ctx), time.Now()); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("запись на прошедшее мероприятие: %v", err)
+	}
+}
+
+func TestIntegrationNotificationsDedup(t *testing.T) {
+	s, ctx := needDB(t)
+	uid := newUser(t, s, ctx)
+	n := domain.Notification{UserID: uid, Kind: "weekly_digest", Title: "План на неделю", DedupKey: "digest:" + uid + ":it"}
+	ok1, err1 := s.AddNotification(ctx, &n)
+	n2 := n
+	ok2, err2 := s.AddNotification(ctx, &n2)
+	if err1 != nil || err2 != nil || !ok1 || ok2 {
+		t.Fatalf("дедупликация: %v/%v %v/%v", ok1, err1, ok2, err2)
+	}
+	if _, err := s.AddNotification(ctx, &domain.Notification{UserID: uid, Kind: "new_vacancy", Title: "Вакансия"}); err != nil {
+		t.Fatal(err)
+	}
+	_, unread, _ := s.ListNotifications(ctx, uid, false, 10)
+	if unread != 2 {
+		t.Fatalf("непрочитанных %d, ожидали 2", unread)
+	}
+	marked, err := s.MarkNotificationsRead(ctx, uid, []string{n.ID})
+	if err != nil || marked != 1 {
+		t.Fatalf("отметка: %d %v", marked, err)
+	}
+	other := newUser(t, s, ctx)
+	if m, _ := s.MarkNotificationsRead(ctx, other, nil); m != 0 {
+		t.Fatalf("чужой пользователь отметил %d чужих уведомлений", m)
+	}
+	if _, unread, _ = s.ListNotifications(ctx, uid, false, 10); unread != 1 {
+		t.Fatalf("после отметки непрочитанных %d, ожидали 1", unread)
+	}
+}
+
+func plan(uid, title, status string) domain.Trajectory {
+	return domain.Trajectory{UserID: uid, Kind: domain.TrajectoryKind("nearest"), Title: title, Status: status, Source: "rules",
+		Breakdown: map[string]float64{}, Steps: []domain.TrajectoryStep{{Order: 1, Kind: domain.StepAction, Title: "Шаг", WeekFrom: 1, WeekTo: 2}}}
+}
+
+func TestIntegrationTrajectories(t *testing.T) {
+	s, ctx := needDB(t)
+	uid := newUser(t, s, ctx)
+
+	active := plan(uid, "Принятая", "proposed")
+	if err := s.SaveTrajectory(ctx, &active); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateTrajectoryStatus(ctx, active.ID, "active"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.GetTrajectory(ctx, active.ID)
+	if got.StartedAt == nil {
+		t.Fatal("started_at не выставлен при принятии")
+	}
+	started := *got.StartedAt
+	_ = s.UpdateTrajectoryStatus(ctx, active.ID, "proposed")
+	_ = s.UpdateTrajectoryStatus(ctx, active.ID, "active")
+	if got, _ = s.GetTrajectory(ctx, active.ID); !got.StartedAt.Equal(started) {
+		t.Fatal("повторное принятие не должно сдвигать started_at")
+	}
+
+	// перегенерация архивирует только непринятые
+	if err := s.ReplaceProposed(ctx, uid, []domain.Trajectory{plan(uid, "A", "proposed"), plan(uid, "B", "proposed")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReplaceProposed(ctx, uid, []domain.Trajectory{plan(uid, "C", "proposed")}); err != nil {
+		t.Fatal(err)
+	}
+	prop, _ := s.ListTrajectories(ctx, uid, "proposed")
+	act, _ := s.ListTrajectories(ctx, uid, "active")
+	if len(prop) != 1 || prop[0].Title != "C" || len(act) != 1 {
+		t.Fatalf("после перегенерации: proposed=%d active=%d", len(prop), len(act))
+	}
+	// сбой посередине не оставляет полупустого списка: вторая траектория ссылается на несуществующую роль
+	bad := plan(uid, "D", "proposed")
+	bad.RoleID = "00000000-0000-0000-0000-000000000000"
+	if err := s.ReplaceProposed(ctx, uid, []domain.Trajectory{plan(uid, "E", "proposed"), bad}); err == nil {
+		t.Fatal("ожидали ошибку внешнего ключа")
+	}
+	if prop, _ = s.ListTrajectories(ctx, uid, "proposed"); len(prop) != 1 || prop[0].Title != "C" {
+		t.Fatalf("откат не сработал: %d proposed", len(prop))
+	}
+
+	// две одновременные перестройки одной версии: успешна ровно одна
+	var wg sync.WaitGroup
+	results := make([]error, 2)
+	news := []domain.Trajectory{plan(uid, "R1", "active"), plan(uid, "R2", "active")}
+	for i := range news {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			results[i] = s.ReplaceTrajectory(ctx, active.ID, &news[i])
+		}(i)
+	}
+	wg.Wait()
+	ok, conflict := 0, 0
+	winner := ""
+	for i, err := range results {
+		switch {
+		case err == nil:
+			ok++
+			winner = news[i].ID
+		case errors.Is(err, domain.ErrConflict):
+			conflict++
+		default:
+			t.Fatal(err)
+		}
+	}
+	if ok != 1 || conflict != 1 {
+		t.Fatalf("одновременные перестройки: успешных %d, конфликтов %d", ok, conflict)
+	}
+	old, _ := s.GetTrajectory(ctx, active.ID)
+	if old.Status != "archived" || old.ReplacedBy != winner {
+		t.Fatalf("старая версия: status=%s replaced_by=%s, ожидали archived и %s", old.Status, old.ReplacedBy, winner)
+	}
+
+	// шаг: статус и время завершения
+	nt, _ := s.GetTrajectory(ctx, winner)
+	if err := s.UpdateStepStatus(ctx, nt.Steps[0].ID, "done"); err != nil {
+		t.Fatal(err)
+	}
+	st, owner, err := s.GetStep(ctx, nt.Steps[0].ID)
+	if err != nil || st.Status != "done" || st.CompletedAt == nil || owner != uid {
+		t.Fatalf("шаг: %+v owner=%s %v", st, owner, err)
+	}
+}
+
+func TestIntegrationPortfolio(t *testing.T) {
+	s, ctx := needDB(t)
+	uid := newUser(t, s, ctx)
+	auto := domain.PortfolioItem{UserID: uid, Kind: "course", Title: "SQL", Source: "trajectory", RefKind: "course", RefID: "c1", OccurredAt: time.Now()}
+	first, err := s.AddPortfolioItem(ctx, &auto)
+	dup := auto
+	second, err2 := s.AddPortfolioItem(ctx, &dup)
+	if err != nil || err2 != nil || !first || second {
+		t.Fatalf("автозапись должна добавляться один раз: %v/%v %v/%v", first, err, second, err2)
+	}
+	for i := 0; i < 2; i++ { // ручные записи без ref_id не дедуплицируются
+		m := domain.PortfolioItem{UserID: uid, Kind: "project", Title: "Пет-проект", Source: "manual", OccurredAt: time.Now()}
+		if ok, err := s.AddPortfolioItem(ctx, &m); err != nil || !ok {
+			t.Fatalf("ручная запись: %v %v", ok, err)
+		}
+	}
+	items, _ := s.ListPortfolio(ctx, uid)
+	if len(items) != 3 {
+		t.Fatalf("записей %d, ожидали 3", len(items))
+	}
+	auto.Hidden = true
+	auto.Title = "SQL с нуля"
+	if err := s.UpdatePortfolioItem(ctx, &auto); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetPortfolioItem(ctx, auto.ID); !got.Hidden || got.Title != "SQL с нуля" {
+		t.Fatalf("обновление: %+v", got)
+	}
+	if err := s.DeletePortfolioItem(ctx, auto.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetPortfolioItem(ctx, auto.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("после удаления: %v", err)
+	}
+}
