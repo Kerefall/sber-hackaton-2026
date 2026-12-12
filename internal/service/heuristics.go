@@ -312,7 +312,8 @@ func MergeExtraction(p *domain.StudentProfile, ex Extraction) (changed []string)
 		for i := range p.Skills {
 			if p.Skills[i].Skill == s.Skill {
 				found = true
-				if s.Level > p.Skills[i].Level && p.Skills[i].Source != "assessment" {
+				// подтверждённый задачами или тестом уровень словами из диалога не меняется
+				if s.Level > p.Skills[i].Level && p.Skills[i].Source != "assessment" && p.Skills[i].Source != VerifiedSource {
 					p.Skills[i].Level = s.Level
 				}
 			}

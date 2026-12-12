@@ -2,6 +2,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"errors"
 	"time"
 )
@@ -423,4 +424,22 @@ type LLMUsage struct {
 	LatencyMS    int64  `json:"latency_ms"`
 	UserID       string `json:"user_id"`
 	OK           bool   `json:"ok"`
+}
+
+// ---------- Подтверждение навыков ----------
+
+// SkillCheckAttempt — попытка подтвердить навык мини-задачами.
+type SkillCheckAttempt struct {
+	ID         string          `json:"id"`
+	UserID     string          `json:"-"`
+	Skill      string          `json:"skill"`
+	Items      json.RawMessage `json:"-"`
+	Answers    json.RawMessage `json:"-"`
+	Correct    int             `json:"correct"`
+	Total      int             `json:"total"`
+	Level      *float64        `json:"level,omitempty"`
+	Status     string          `json:"status"` // started | finished
+	StartedAt  time.Time       `json:"started_at"`
+	ExpiresAt  time.Time       `json:"expires_at"`
+	FinishedAt *time.Time      `json:"finished_at,omitempty"`
 }

@@ -16,4 +16,5 @@ var (
 	SafetyFlags   = Default.Counter("pulse_safety_flags_total", "Сработавшие флаги безопасности по категории.", "category")
 	Notifications = Default.Counter("pulse_notifications_total", "Созданные уведомления по типу.", "kind")
 	EventSignups  = Default.Counter("pulse_event_signups_total", "Записи на мероприятия по результату (registered|waitlisted|cancelled|promoted).", "result")
+	SkillChecks   = Default.Counter("pulse_skill_checks_total", "Завершённые проверки навыков по навыку и подтверждённому уровню (0..4).", "skill", "level")
 )

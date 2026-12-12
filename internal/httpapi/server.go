@@ -96,6 +96,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/me/digest", auth(s.digest))
 
 	// --- портфолио и резюме ---
+	mux.Handle("GET /api/v1/skill-checks", auth(s.skillChecks))
+	mux.Handle("POST /api/v1/skill-checks/{skill}/start", auth(s.startSkillCheck))
+	mux.Handle("POST /api/v1/skill-checks/attempts/{id}/submit", auth(s.submitSkillCheck))
 	mux.Handle("GET /api/v1/portfolio", auth(s.portfolio))
 	mux.Handle("POST /api/v1/portfolio", auth(s.addPortfolioItem))
 	mux.Handle("PATCH /api/v1/portfolio/{id}", auth(s.updatePortfolioItem))
@@ -346,6 +349,9 @@ func writeError(w http.ResponseWriter, err error) {
 		status, msg = 409, err.Error()
 	case errors.Is(err, domain.ErrRateLimited):
 		status, msg = 429, "слишком много сообщений, подожди минуту"
+		if s := err.Error(); s != domain.ErrRateLimited.Error() {
+			msg = strings.TrimPrefix(s, domain.ErrRateLimited.Error()+": ") // своё пояснение (например, лимит попыток проверки)
+		}
 	}
 	if status == 500 {
 		slog.Error("request failed", "err", err)

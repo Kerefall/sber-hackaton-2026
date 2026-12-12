@@ -96,8 +96,14 @@ func applyPatch(cat *matching.Catalog, p *domain.StudentProfile, patch ProfilePa
 			if id, ok := cat.NormalizeSkill(sk.Skill); ok {
 				sk.Skill = id
 			}
-			if sk.Source == "" {
+			if sk.Source == "" || sk.Source == VerifiedSource {
+				// «подтверждён» нельзя выставить вручную: метка сохраняется, только если уровень не меняли
 				sk.Source = "self"
+				for _, old := range p.Skills {
+					if old.Skill == sk.Skill && old.Source == VerifiedSource && old.Level == sk.Level {
+						sk.Source = VerifiedSource
+					}
+				}
 			}
 			skills = append(skills, sk)
 		}

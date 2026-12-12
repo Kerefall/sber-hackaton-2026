@@ -116,10 +116,16 @@ func planResumeImport(cat *matching.Catalog, p *domain.StudentProfile, skills ma
 	if res.Unknown == nil {
 		res.Unknown = []string{}
 	}
+	verified := map[string]bool{}
+	for _, sk := range p.Skills {
+		verified[sk.Skill] = sk.Source == VerifiedSource
+	}
 	for _, sk := range pr.Skills {
 		cur := skills[sk.Skill]
 		it := ResumeImportSkill{Skill: sk.Skill, Name: cat.SkillName(sk.Skill), Soft: cat.IsSoft(sk.Skill), Level: sk.Level, Current: cur, Evidence: sk.Evidence}
 		switch {
+		case verified[sk.Skill]:
+			it.Action = "keep" // уровень подтверждён задачами — резюме (самооценка) его не меняет
 		case cur == 0:
 			it.Action = "add"
 		case sk.Level > cur:

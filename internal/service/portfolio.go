@@ -12,6 +12,7 @@ import (
 	"github.com/pulse/career-assistant/internal/domain"
 	"github.com/pulse/career-assistant/internal/llm"
 	"github.com/pulse/career-assistant/internal/matching"
+	"github.com/pulse/career-assistant/internal/skillcheck"
 )
 
 // ---------- Портфолио ----------
@@ -174,11 +175,12 @@ func eventItem(userID string, e *domain.Event) domain.PortfolioItem {
 // ---------- Резюме ----------
 
 type ResumeSkill struct {
-	ID      string  `json:"id"`
-	Name    string  `json:"name"`
-	Level   float64 `json:"level"`
-	Label   string  `json:"label"`
-	ForRole bool    `json:"for_role"` // требуется целевой роли
+	ID       string  `json:"id"`
+	Name     string  `json:"name"`
+	Level    float64 `json:"level"`
+	Label    string  `json:"label"`
+	ForRole  bool    `json:"for_role"` // требуется целевой роли
+	Verified bool    `json:"verified"` // уровень подтверждён задачами
 }
 
 type ResumeEntry struct {
@@ -248,6 +250,8 @@ func (s *Service) BuildResume(ctx context.Context, userID, roleID string) (*Resu
 	return r, nil
 }
 
+// levelLabel — словесный уровень навыка: 1 начальный, 2 базовый, 3 уверенный, 4 продвинутый, 5 эксперт
+// (совпадает с уровнями сложности задач подтверждения навыков).
 func levelLabel(l float64) string {
 	switch {
 	case l >= 4.5:
@@ -257,9 +261,11 @@ func levelLabel(l float64) string {
 	case l >= 2.5:
 		return "уверенный"
 	case l >= 1.5:
+		return "базовый"
+	case l >= 0.5:
 		return "начальный"
 	default:
-		return "базовый"
+		return "не подтверждён"
 	}
 }
 
@@ -293,6 +299,10 @@ func buildResume(cat *matching.Catalog, u *domain.User, p *domain.StudentProfile
 	}
 
 	// навыки: сначала нужные целевой роли, затем по уровню
+	verified := map[string]bool{}
+	for _, sk := range p.Skills {
+		verified[sk.Skill] = sk.Source == VerifiedSource
+	}
 	for id, lvl := range skills {
 		if lvl < 1 {
 			continue
@@ -301,7 +311,7 @@ func buildResume(cat *matching.Catalog, u *domain.User, p *domain.StudentProfile
 		if !ok {
 			continue
 		}
-		rs := ResumeSkill{ID: id, Name: sk.Name, Level: lvl, Label: levelLabel(lvl), ForRole: need[id] > 0}
+		rs := ResumeSkill{ID: id, Name: sk.Name, Level: lvl, Label: levelLabel(lvl), ForRole: need[id] > 0, Verified: verified[id]}
 		if sk.Category == domain.SkillSoft {
 			r.SoftSkills = append(r.SoftSkills, rs)
 		} else {
@@ -431,6 +441,12 @@ func resumeTips(cat *matching.Catalog, p *domain.StudentProfile, r *Resume, targ
 		}
 		tips = append(tips, "Чтобы резюме сильнее совпадало с ролью, подтяни: "+strings.Join(g, ", ")+". Курсы есть в твоей траектории.")
 	}
+	for _, s := range r.HardSkills {
+		if s.ForRole && !s.Verified && skillcheck.Has(s.ID) {
+			tips = append(tips, fmt.Sprintf("Подтверди «%s» короткими задачами (около 10 минут) — в резюме навык будет отмечен как подтверждённый.", s.Name))
+			break
+		}
+	}
 	if len(r.SoftSkills) == 0 {
 		tips = append(tips, "Пройди мини-тест soft skills в диалоге — результаты попадут в резюме.")
 	}
@@ -460,7 +476,11 @@ func ResumeMarkdown(r *Resume) string {
 	if len(r.HardSkills) > 0 || len(r.SoftSkills) > 0 {
 		b.WriteString("## Навыки\n\n")
 		for _, s := range r.HardSkills {
-			fmt.Fprintf(&b, "- %s — %s\n", s.Name, s.Label)
+			mark := ""
+			if s.Verified {
+				mark = " (подтверждено задачами на платформе «Пульс»)"
+			}
+			fmt.Fprintf(&b, "- %s — %s%s\n", s.Name, s.Label, mark)
 		}
 		if len(r.SoftSkills) > 0 {
 			var soft []string
@@ -510,7 +530,11 @@ func (s *Service) llmResumeSummary(ctx context.Context, userID string, r *Resume
 	var facts strings.Builder
 	fmt.Fprintf(&facts, "Целевая роль: %s\nОбразование: %s\n", r.Headline, r.Education)
 	for _, sk := range r.HardSkills {
-		fmt.Fprintf(&facts, "Навык: %s (%s)\n", sk.Name, sk.Label)
+		v := ""
+		if sk.Verified {
+			v = ", подтверждён задачами"
+		}
+		fmt.Fprintf(&facts, "Навык: %s (%s%s)\n", sk.Name, sk.Label, v)
 	}
 	for _, e := range append(append([]ResumeEntry{}, r.Projects...), r.Experience...) {
 		fmt.Fprintf(&facts, "Проект/опыт: %s. %s\n", e.Title, e.Description)

@@ -225,3 +225,43 @@ func (s *Server) importResume(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, res)
 }
+
+// ---------- Подтверждение навыков ----------
+
+func (s *Server) skillChecks(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.SkillChecks(r.Context(), claimsFrom(r).UserID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"skills": res})
+}
+
+func (s *Server) startSkillCheck(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.StartSkillCheck(r.Context(), claimsFrom(r).UserID, r.PathValue("skill"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	status := 201
+	if res.Resumed {
+		status = 200
+	}
+	writeJSON(w, status, res)
+}
+
+func (s *Server) submitSkillCheck(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Answers map[string]string `json:"answers"` // id задачи → буква варианта A–D
+	}
+	if err := decode(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	res, err := s.svc.SubmitSkillCheck(r.Context(), claimsFrom(r).UserID, r.PathValue("id"), in.Answers)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}

@@ -574,3 +574,64 @@ func TestIntegrationAdvisoryLock(t *testing.T) {
 		}
 	}
 }
+
+// Попытки проверки навыка: продолжение начатой, лимит в сутки, одна отправка, истечение времени.
+func TestIntegrationSkillChecks(t *testing.T) {
+	s, ctx := needDB(t)
+	uid := newUser(t, s, ctx)
+	items := []map[string]any{{"q": "sql-2-1", "p": []int{1, 0, 2, 3}}}
+
+	a1, created, err := s.StartSkillCheck(ctx, uid, "sql", items, time.Minute, 2)
+	if err != nil || !created {
+		t.Fatalf("старт: %v %v", created, err)
+	}
+	again, created, err := s.StartSkillCheck(ctx, uid, "sql", items, time.Minute, 2)
+	if err != nil || created || again.ID != a1.ID {
+		t.Fatalf("повторный старт должен вернуть начатую попытку: %v %v", created, err)
+	}
+
+	setLevel := func(lvl float64) func(*domain.StudentProfile) error {
+		return func(p *domain.StudentProfile) error {
+			p.Skills = []domain.SkillLevel{{Skill: "sql", Level: lvl, Source: "verified"}}
+			return nil
+		}
+	}
+	// две одновременные отправки: засчитывается одна
+	errs := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			_, err := s.FinishSkillCheck(ctx, a1.ID, uid, map[string]string{"sql-2-1": "B"}, 1, 1, 2, setLevel(2))
+			errs <- err
+		}()
+	}
+	e1, e2 := <-errs, <-errs
+	if (e1 == nil) == (e2 == nil) || !(errors.Is(e1, domain.ErrConflict) || errors.Is(e2, domain.ErrConflict)) {
+		t.Fatalf("двойная отправка: %v / %v", e1, e2)
+	}
+	if p, _ := s.GetProfile(ctx, uid); len(p.Skills) != 1 || p.Skills[0].Level != 2 {
+		t.Fatalf("профиль после проверки: %+v", p.Skills)
+	}
+	if _, err := s.FinishSkillCheck(ctx, a1.ID, newUser(t, s, ctx), nil, 0, 0, 0, setLevel(0)); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("чужая попытка: %v", err)
+	}
+
+	// истёкшая попытка не принимается, а лимит в сутки считает и её
+	a2, _, err := s.StartSkillCheck(ctx, uid, "sql", items, time.Millisecond, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if _, err := s.FinishSkillCheck(ctx, a2.ID, uid, nil, 0, 1, 0, setLevel(0)); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("истёкшая попытка: %v", err)
+	}
+	if _, _, err := s.StartSkillCheck(ctx, uid, "sql", items, time.Minute, 2); !errors.Is(err, domain.ErrRateLimited) {
+		t.Fatalf("третья попытка за сутки при лимите 2: %v", err)
+	}
+	if _, created, err := s.StartSkillCheck(ctx, uid, "python", items, time.Minute, 2); err != nil || !created {
+		t.Fatalf("другой навык считается отдельно: %v", err)
+	}
+	stats, err := s.SkillCheckStats(ctx, uid)
+	if err != nil || stats["sql"].AttemptsDay != 2 || stats["sql"].LastLevel == nil || *stats["sql"].LastLevel != 2 || stats["python"].OpenID == "" {
+		t.Fatalf("сводка: %+v %v", stats, err)
+	}
+}
