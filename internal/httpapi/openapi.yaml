@@ -1,0 +1,637 @@
+openapi: 3.0.3
+info:
+  title: Pulse Career Assistant API
+  version: 1.0.0
+  description: |
+    Backend LLM-ассистента построения карьерной траектории для платформы «Пульс для студентов».
+
+    Эмпатичный диалог → профиль студента → 2–3 персональные траектории, где каждый шаг
+    ссылается на реальный элемент каталога (курс, мероприятие с экспертом, вакансия).
+
+    Авторизация: `Authorization: Bearer <JWT>` (получить через /auth/login).
+    Интеграции внешних систем: заголовок `X-API-Key`.
+servers:
+  - url: http://localhost:8080
+tags:
+  - name: auth
+  - name: profile
+  - name: catalog
+  - name: dialog
+  - name: trajectories
+  - name: admin
+  - name: integrations
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+    apiKey: { type: apiKey, in: header, name: X-API-Key }
+  schemas:
+    Error:
+      type: object
+      properties: { error: { type: string } }
+    SkillLevel:
+      type: object
+      properties:
+        skill: { type: string, example: python }
+        level: { type: number, minimum: 0, maximum: 5 }
+        source: { type: string, enum: [self, assessment, dialog, course] }
+    Profile:
+      type: object
+      properties:
+        user_id: { type: string, format: uuid }
+        university: { type: string }
+        faculty: { type: string }
+        specialty: { type: string }
+        course_year: { type: integer }
+        city: { type: string }
+        about: { type: string }
+        goals: { type: string }
+        skills: { type: array, items: { $ref: '#/components/schemas/SkillLevel' } }
+        interests: { type: array, items: { type: string } }
+        values: { type: array, items: { type: string } }
+        constraints: { type: array, items: { type: string } }
+        experience: { type: array, items: { type: string } }
+        liked_roles: { type: array, items: { type: string } }
+        disliked_roles: { type: array, items: { type: string } }
+        prefer_format: { type: string, enum: [online, offline, any] }
+        weekly_hours: { type: integer }
+        completeness: { type: number, description: 'Полнота профиля 0..1' }
+        missing: { type: array, items: { type: string }, description: 'Чего не хватает — ассистент мягко спросит об этом' }
+    Assessment:
+      type: object
+      properties:
+        user_id: { type: string, format: uuid }
+        email: { type: string, description: 'Альтернатива user_id для внешних систем' }
+        source: { type: string, example: pulse-softskills-test }
+        kind: { type: string, example: soft_skills }
+        external_id: { type: string, description: 'Идемпотентность повторной загрузки' }
+        taken_at: { type: string, format: date-time }
+        scores:
+          type: object
+          additionalProperties: { type: number }
+          example: { "Коммуникация": 72, "Лидерство": 40 }
+    Session:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        mode: { type: string, enum: [explore, roleplay] }
+        role_id: { type: string }
+        title: { type: string }
+        status: { type: string, enum: [active, closed] }
+        state:
+          type: object
+          properties:
+            stage: { type: string, enum: [acquaintance, exploration, try_on, ready, follow_up] }
+            turns: { type: integer }
+            mood: { type: string }
+            ready_for_plans: { type: boolean }
+            safety_triggered: { type: boolean }
+            next_focus: { type: string }
+            summary: { type: string }
+    Message:
+      type: object
+      properties:
+        id: { type: string }
+        role: { type: string, enum: [user, assistant] }
+        content: { type: string }
+        meta: { type: object }
+        created_at: { type: string, format: date-time }
+    TurnResult:
+      type: object
+      properties:
+        user_message: { $ref: '#/components/schemas/Message' }
+        assistant_message: { $ref: '#/components/schemas/Message' }
+        profile_changes: { type: array, items: { type: string } }
+        profile_completeness: { type: number }
+        state: { $ref: '#/components/schemas/Session/properties/state' }
+        suggestions: { type: array, items: { type: string }, description: 'Быстрые ответы-подсказки для UI' }
+        safety: { type: string, enum: [none, distress, crisis] }
+        quiz: { $ref: '#/components/schemas/QuizQuestion' }
+        quiz_result: { $ref: '#/components/schemas/QuizResult' }
+        comparison: { $ref: '#/components/schemas/RoleComparison' }
+        vacancy: { $ref: '#/components/schemas/VacancyAnalysis' }
+        catalog_hits:
+          type: array
+          description: 'Элементы каталога, найденные по смыслу реплики (RAG); те же данные приходят SSE-событием catalog_hits'
+          items:
+            type: object
+            properties:
+              kind: { type: string, enum: [role, course, event, vacancy, skill] }
+              id: { type: string }
+              title: { type: string }
+              score: { type: number }
+              topics: { type: array, items: { type: string } }
+    QuizQuestion:
+      type: object
+      description: 'Текущая ситуация мини-теста soft skills; варианты уже перемешаны (ключи A–D — как их видит студент)'
+      properties:
+        index: { type: integer, description: 'Номер ситуации, с 1' }
+        total: { type: integer }
+        id: { type: string }
+        situation: { type: string }
+        options: { type: array, items: { type: object, properties: { key: { type: string }, text: { type: string } } } }
+    QuizResult:
+      type: object
+      properties:
+        assessment_id: { type: string }
+        taken_at: { type: string, format: date-time }
+        answered: { type: integer }
+        skipped: { type: integer }
+        scores:
+          type: array
+          description: 'Навыки, которые измеряли минимум две ситуации; score 20..85, level = score/20'
+          items: { type: object, properties: { skill: { type: string }, name: { type: string }, score: { type: number }, level: { type: number }, answered: { type: integer } } }
+        strengths: { type: array, items: { type: object }, description: 'До 3 навыков с баллом ≥ 60' }
+        growth: { type: array, items: { type: object }, description: 'До 2 навыков с баллом < 55: совет (tip) и короткие курсы каталога (courses)' }
+        roles_before: { type: array, items: { type: object }, description: 'Тройка ролей до теста' }
+        roles_after: { type: array, items: { type: object }, description: 'Тройка ролей с учётом теста' }
+        note: { type: string }
+    VacancyAnalysis:
+      type: object
+      description: 'Разбор вакансии под профиль студента'
+      properties:
+        title: { type: string }
+        company: { type: string }
+        level: { type: string, description: 'internship | junior | middle | senior | lead | пусто' }
+        experience_years: { type: integer }
+        format: { type: string, description: 'remote | hybrid | office | пусто' }
+        salary_from: { type: integer }
+        salary_to: { type: integer }
+        from_catalog: { type: boolean }
+        source: { type: string, enum: [rules, llm+rules, catalog] }
+        role: { type: object, properties: { role_id: { type: string }, title: { type: string }, score: { type: number } }, description: 'Ближайшая роль каталога' }
+        requirements:
+          type: array
+          items:
+            type: object
+            properties:
+              skill: { type: string }
+              name: { type: string }
+              soft: { type: boolean }
+              required: { type: number, description: 'Требуемый уровень 1..5' }
+              current: { type: number }
+              status: { type: string, enum: [have, partial, missing] }
+              section: { type: string, enum: [required, duties, nice] }
+              evidence: { type: string, description: 'Строка вакансии, где найдено требование' }
+        match: { type: number, description: 'Покрытие обязательных требований 0..1 с учётом уровней' }
+        match_all: { type: number, description: 'То же с учётом «будет плюсом»' }
+        verdict: { type: string, enum: [apply, almost, grow], description: 'apply ≥ 0.8, almost ≥ 0.5' }
+        summary: { type: string }
+        courses: { type: array, items: { type: object, properties: { id: { type: string }, title: { type: string }, hours: { type: integer }, covers: { type: array, items: { type: string } } } } }
+        course_hours: { type: integer }
+        weeks_to_ready: { type: integer }
+        uncovered_gaps: { type: array, items: { type: string }, description: 'Обязательные разрывы, под которые нет курса' }
+        unknown_terms: { type: array, items: { type: string }, description: 'Инструменты, которых нет в справочнике навыков' }
+        unknown_hints: { type: object, description: 'Для неизвестных инструментов — близкие навыки справочника (семантика)' }
+        other_requirements: { type: array, items: { type: string } }
+        advice: { type: array, items: { type: string } }
+        similar_vacancies:
+          type: array
+          items: { type: object, properties: { id: { type: string }, title: { type: string }, company: { type: string }, level: { type: string }, url: { type: string }, similarity: { type: number }, coverage: { type: number } } }
+        events: { type: array, items: { type: object } }
+        weekly_hours: { type: integer }
+    RoleComparison:
+      type: object
+      description: 'Сравнение 2–3 ролей под профиль студента; все цифры — из каталога и движка подбора'
+      properties:
+        roles:
+          type: array
+          items:
+            type: object
+            properties:
+              role_id: { type: string }
+              title: { type: string }
+              area: { type: string }
+              score: { type: number, description: 'Соответствие студенту 0..1 (как в /profile/matches)' }
+              rank: { type: integer, description: 'Место роли среди всех ролей каталога для студента' }
+              breakdown: { type: object, additionalProperties: { type: number } }
+              readiness: { type: number, description: 'Доля требований роли, которые студент уже закрывает (0..1, с весами)' }
+              salary_from: { type: integer }
+              salary_to: { type: integer }
+              outlook: { type: string }
+              entry_level: { type: string }
+              matched_interests: { type: array, items: { type: string } }
+              matched_values: { type: array, items: { type: string } }
+              strengths: { type: array, items: { type: string } }
+              gaps: { type: array, items: { type: object } }
+              courses: { type: array, items: { type: object, properties: { id: { type: string }, title: { type: string }, hours: { type: integer }, covers: { type: array, items: { type: string } } } } }
+              course_hours: { type: integer }
+              weeks_to_ready: { type: integer, description: 'Недель курсов при недельной нагрузке студента; 0 — разрывов нет' }
+              uncovered_gaps: { type: array, items: { type: string }, description: 'Разрывы, под которые в каталоге нет курса' }
+              vacancies_count: { type: integer }
+              top_vacancies: { type: array, items: { type: object } }
+              events: { type: array, items: { type: object }, description: 'Ближайшие (60 дней) мероприятия по роли' }
+              disliked: { type: boolean }
+        skills:
+          type: array
+          description: 'Матрица навыков: уровень студента и требование каждой роли (required: role_id → уровень)'
+          items: { type: object, properties: { skill: { type: string }, name: { type: string }, soft: { type: boolean }, current: { type: number }, required: { type: object, additionalProperties: { type: number } }, shared_by: { type: integer } } }
+        shared_gaps: { type: array, items: { type: string }, description: 'Разрывы, общие для всех ролей: их можно качать до выбора' }
+        shared_courses: { type: array, items: { type: object } }
+        highlights:
+          type: array
+          items: { type: object, properties: { aspect: { type: string, enum: [fit, speed, salary, demand, shared] }, role_id: { type: string }, text: { type: string } } }
+        weekly_hours: { type: integer }
+        profile_completeness: { type: number }
+        note: { type: string }
+    SearchResult:
+      type: object
+      properties:
+        query: { type: string }
+        mode: { type: string, enum: [semantic, keyword], description: 'keyword — эмбеддинги выключены или недоступны' }
+        model: { type: string, description: 'Модель эмбеддингов, например local-hash-v3:1024 или voyage:voyage-3.5' }
+        warnings: { type: array, items: { type: string } }
+        results:
+          type: array
+          items:
+            type: object
+            properties:
+              kind: { type: string, enum: [role, course, event, vacancy, skill] }
+              id: { type: string }
+              title: { type: string }
+              score: { type: number, description: 'Итоговый балл: 0.75·semantic + 0.25·lexical' }
+              semantic: { type: number, description: Косинусное сходство эмбеддингов }
+              lexical: { type: number, description: 'Совпадение слов, навыков и тем' }
+              matched_skills: { type: array, items: { type: string } }
+              matched_topics: { type: array, items: { type: string }, description: 'Совпавшие темы: «данные и аналитика», «дизайн»…' }
+              item: { type: object, description: 'Сам элемент каталога (роль, курс, мероприятие, вакансия или навык)' }
+    Step:
+      type: object
+      properties:
+        id: { type: string }
+        order: { type: integer }
+        kind: { type: string, enum: [course, event, vacancy, action] }
+        ref_id: { type: string, description: 'ID элемента каталога (пусто для action)' }
+        title: { type: string }
+        description: { type: string }
+        skills: { type: array, items: { type: string } }
+        week_from: { type: integer }
+        week_to: { type: integer }
+        status: { type: string, enum: [todo, in_progress, done, skipped] }
+        url: { type: string }
+        starts_at: { type: string, format: date-time }
+    Trajectory:
+      type: object
+      properties:
+        id: { type: string }
+        role_id: { type: string }
+        role_title: { type: string }
+        kind: { type: string, enum: [nearest, growth, alternative] }
+        title: { type: string }
+        summary: { type: string }
+        rationale: { type: string, description: 'Почему подходит именно этому студенту' }
+        match_score: { type: number }
+        breakdown: { type: object, additionalProperties: { type: number } }
+        gaps:
+          type: array
+          items:
+            type: object
+            properties: { skill: { type: string }, name: { type: string }, current: { type: number }, required: { type: number }, weight: { type: number } }
+        status: { type: string, enum: [proposed, active, archived] }
+        source: { type: string, enum: [llm, rules] }
+        progress: { type: number }
+        steps: { type: array, items: { $ref: '#/components/schemas/Step' } }
+    ImportPayload:
+      type: object
+      properties:
+        skills: { type: array, items: { type: object } }
+        roles: { type: array, items: { type: object } }
+        courses: { type: array, items: { type: object } }
+        events: { type: array, items: { type: object }, description: 'role_ids можно указывать external_id ролей' }
+        vacancies: { type: array, items: { type: object }, description: 'Роль можно указать через role_external_id' }
+security:
+  - bearer: []
+paths:
+  /api/v1/auth/register:
+    post:
+      tags: [auth]
+      security: []
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { email: { type: string }, password: { type: string, minLength: 8 }, full_name: { type: string } } }
+      responses: { '201': { description: Token + user }, '409': { description: Email занят } }
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      security: []
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { email: { type: string }, password: { type: string } } }
+      responses: { '200': { description: Token + user }, '401': { description: Неверные данные } }
+  /api/v1/me:
+    get: { tags: [auth], responses: { '200': { description: Текущий пользователь } } }
+  /api/v1/profile:
+    get:
+      tags: [profile]
+      responses: { '200': { description: Профиль, content: { application/json: { schema: { $ref: '#/components/schemas/Profile' } } } } }
+    patch:
+      tags: [profile]
+      description: Частичное обновление; навыки нормализуются к справочнику (синонимы, регистр).
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/Profile' } } } }
+      responses: { '200': { description: Обновлённый профиль } }
+  /api/v1/profile/assessments:
+    get: { tags: [profile], responses: { '200': { description: Результаты тестов } } }
+    post:
+      tags: [profile]
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/Assessment' } } } }
+      responses: { '201': { description: 'Сохранено; unmatched_scales — шкалы вне справочника, scale_suggestions — близкие по смыслу навыки справочника' } }
+  /api/v1/profile/matches:
+    get:
+      tags: [profile]
+      description: 'Рейтинг ролей каталога без LLM (навыки, тесты, интересы, ценности, реакции в диалоге). breakdown.semantic — близость того, что студент рассказал о себе, к описанию роли (0..1).'
+      parameters: [{ name: limit, in: query, schema: { type: integer } }]
+      responses: { '200': { description: Совпадения с разбивкой и разрывами в навыках } }
+  /api/v1/profile/soft-skills:
+    get:
+      tags: [profile]
+      description: 'Последний результат мини-теста soft skills: баллы, сильные стороны, зоны роста с советами и курсами каталога.'
+      responses:
+        '200': { description: Результат, content: { application/json: { schema: { $ref: '#/components/schemas/QuizResult' } } } }
+        '404': { description: Мини-тест ещё не пройден }
+  /api/v1/profile/vacancy-analysis:
+    post:
+      tags: [profile]
+      summary: Разбор вакансии
+      description: |-
+        Студент вставляет текст любой вакансии (или передаёт id вакансии каталога). Сервис находит требования
+        (правила по разделам «требования / обязанности / будет плюсом», синонимы навыков; при доступной LLM —
+        дополнительно её разбор со строгой схемой по справочнику навыков), сравнивает с профилем, подбирает курсы
+        под разрыв, считает недели, находит похожие вакансии платформы и даёт советы. Навыки из текста вакансии
+        в профиль студента не записываются. В чате то же срабатывает, если вставить текст вакансии в сообщение.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                text: { type: string, description: 'Текст вакансии, 80–12000 символов' }
+                vacancy_id: { type: string, description: 'Вместо текста — id вакансии каталога' }
+      responses:
+        '200': { description: Разбор, content: { application/json: { schema: { $ref: '#/components/schemas/VacancyAnalysis' } } } }
+        '400': { description: Текст слишком короткий или в нём нет навыков из справочника }
+        '404': { description: Нет вакансии с таким id }
+        '429': { description: Превышен лимит запросов }
+  /api/v1/profile/compare:
+    get:
+      tags: [profile]
+      summary: Сравнение ролей
+      description: |-
+        2–3 роли рядом под профиль студента: соответствие, что уже закрыто и чего не хватает, сколько недель
+        курсов платформы до готовности (при недельной нагрузке студента), доход, спрос, ближайшие мероприятия,
+        общие для всех ролей разрывы и короткие выводы. Без `roles` сравниваются 3 самые подходящие роли разных
+        направлений, с одной ролью — она и самая подходящая из остальных. В чате то же сравнение запускается
+        фразой «сравни аналитика данных и бизнес-аналитика» или «что лучше: QA или frontend?».
+      parameters:
+        - { name: roles, in: query, schema: { type: string }, description: 'id ролей через запятую, до 3' }
+      responses:
+        '200': { description: Сравнение, content: { application/json: { schema: { $ref: '#/components/schemas/RoleComparison' } } } }
+        '400': { description: Неизвестная роль или больше 3 ролей }
+  /api/v1/profile/radar/{roleID}:
+    get:
+      tags: [profile]
+      parameters: [{ name: roleID, in: path, required: true, schema: { type: string } }]
+      responses: { '200': { description: Навыки студента против требований роли (для radar-чарта) } }
+  /api/v1/catalog/skills:
+    get: { tags: [catalog], responses: { '200': { description: Справочник навыков } } }
+  /api/v1/catalog/roles:
+    get:
+      tags: [catalog]
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: area, in: query, schema: { type: string } }
+        - { name: skill, in: query, schema: { type: string } }
+      responses: { '200': { description: Профили должностей } }
+  /api/v1/catalog/roles/{id}:
+    get:
+      tags: [catalog]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { '200': { description: Роль + связанные курсы, мероприятия, вакансии } }
+  /api/v1/catalog/courses:
+    get:
+      tags: [catalog]
+      parameters: [{ name: q, in: query, schema: { type: string } }, { name: skill, in: query, schema: { type: string } }, { name: format, in: query, schema: { type: string } }]
+      responses: { '200': { description: Активные курсы } }
+  /api/v1/catalog/events:
+    get:
+      tags: [catalog]
+      parameters: [{ name: role_id, in: query, schema: { type: string } }, { name: skill, in: query, schema: { type: string } }]
+      responses: { '200': { description: Предстоящие мероприятия с экспертами } }
+  /api/v1/catalog/vacancies:
+    get:
+      tags: [catalog]
+      parameters: [{ name: role_id, in: query, schema: { type: string } }]
+      responses: { '200': { description: Активные вакансии и стажировки } }
+  /api/v1/catalog/search:
+    get:
+      tags: [catalog]
+      summary: Семантический поиск по каталогу
+      description: |-
+        Поиск по смыслу свободного текста по ролям, курсам, мероприятиям, вакансиям и навыкам.
+        Гибридное ранжирование: векторная близость (pgvector) + совпадение слов, навыков и тем.
+        Возвращаются только актуальные элементы (активные курсы и вакансии, будущие мероприятия).
+        Если эмбеддинги выключены или недоступны — mode=keyword и предупреждение в warnings.
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, maxLength: 500 }, example: 'люблю копаться в цифрах и находить закономерности' }
+        - { name: kinds, in: query, schema: { type: string }, description: 'Через запятую: role,course,event,vacancy,skill (по умолчанию все, кроме skill)' }
+        - { name: format, in: query, schema: { type: string, enum: [online, offline, hybrid] } }
+        - { name: limit, in: query, schema: { type: integer, maximum: 50, default: 10 } }
+      responses:
+        '200': { description: Результаты, content: { application/json: { schema: { $ref: '#/components/schemas/SearchResult' } } } }
+        '400': { description: Пустой или слишком длинный запрос, неизвестный вид }
+  /api/v1/catalog/{kind}/{id}/similar:
+    get:
+      tags: [catalog]
+      summary: Похожие элементы каталога
+      description: 'Например, курсы и мероприятия, близкие к роли: /catalog/role/{id}/similar?kinds=course,event'
+      parameters:
+        - { name: kind, in: path, required: true, schema: { type: string, enum: [role, course, event, vacancy, skill] } }
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: kinds, in: query, schema: { type: string }, description: 'Через запятую; по умолчанию тот же вид' }
+        - { name: limit, in: query, schema: { type: integer, maximum: 30, default: 5 } }
+      responses:
+        '200': { description: Похожие элементы, content: { application/json: { schema: { $ref: '#/components/schemas/SearchResult' } } } }
+        '404': { description: Элемент не найден }
+        '409': { description: Семантический поиск выключен }
+  /api/v1/sessions:
+    post:
+      tags: [dialog]
+      description: 'Новая беседа. mode=explore — профориентационный диалог; mode=roleplay + role_id — «примерка» роли (симуляция рабочего дня).'
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { mode: { type: string, enum: [explore, roleplay] }, role_id: { type: string } } }
+      responses: { '201': { description: Сессия + приветствие } }
+    get: { tags: [dialog], responses: { '200': { description: Список сессий } } }
+  /api/v1/sessions/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    get: { tags: [dialog], responses: { '200': { description: Сессия + история } } }
+    delete: { tags: [dialog], responses: { '204': { description: Удалено } } }
+  /api/v1/sessions/{id}/close:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    post: { tags: [dialog], responses: { '200': { description: Закрыто } } }
+  /api/v1/sessions/{id}/messages:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    post:
+      tags: [dialog]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { text: { type: string, maxLength: 8000 } } } } } }
+      responses:
+        '200': { description: Ход диалога, content: { application/json: { schema: { $ref: '#/components/schemas/TurnResult' } } } }
+        '429': { description: Превышен лимит сообщений }
+  /api/v1/sessions/{id}/messages/stream:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    post:
+      tags: [dialog]
+      description: |
+        Server-Sent Events. События: `ping`, `user_message`, `delta` ({text}), `reset` (LLM недоступна — дальше ответ правилами),
+        `catalog_hits` (найдено в каталоге по смыслу реплики), `quiz_question` / `quiz_result` (мини-тест), `role_comparison` (сравнение ролей), `vacancy_analysis` (разбор вставленной вакансии), `assistant_message`, `profile_update` ({changes, completeness, missing}), `state` ({state, suggestions}),
+        `done` (TurnResult) или `error`.
+      requestBody: { content: { application/json: { schema: { type: object, properties: { text: { type: string } } } } } }
+      responses: { '200': { description: text/event-stream } }
+  /api/v1/sessions/{id}/quiz:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    post:
+      tags: [dialog]
+      summary: Начать мини-тест soft skills в беседе
+      description: |-
+        8 ситуационных вопросов прямо в диалоге (то же, что написать в чат «давай тест»). Ситуации подбираются
+        под мягкие навыки, важные для ролей, которые сейчас ближе всего студенту. Отвечать можно кнопкой
+        (`/quiz/answer`), буквой или своими словами в обычном `/messages` — свободный ответ сопоставляется
+        с вариантом через LLM, а без неё — по близости текста. «пропустить» и «стоп» понимаются в чате.
+        Итог сохраняется как тест soft skills (source = pulse-minitest) и сразу учитывается в подборе ролей.
+        Только для mode=explore. При признаках стресса тест прерывается.
+      responses:
+        '200': { description: 'TurnResult с полем quiz (первая ситуация)', content: { application/json: { schema: { $ref: '#/components/schemas/TurnResult' } } } }
+        '409': { description: Беседа не в режиме explore }
+    delete:
+      tags: [dialog]
+      summary: Прервать мини-тест
+      responses: { '204': { description: Прерван }, '409': { description: Тест не идёт } }
+  /api/v1/sessions/{id}/quiz/answer:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    post:
+      tags: [dialog]
+      summary: Ответ кнопкой
+      requestBody: { content: { application/json: { schema: { type: object, required: [option], properties: { option: { type: string, enum: [A, B, C, D] } } } } } }
+      responses:
+        '200': { description: 'TurnResult: следующая ситуация (quiz) или итог (quiz_result)', content: { application/json: { schema: { $ref: '#/components/schemas/TurnResult' } } } }
+        '400': { description: Неверная буква }
+        '409': { description: Тест не идёт }
+  /api/v1/trajectories/generate:
+    post:
+      tags: [trajectories]
+      description: |
+        Движок каталога отбирает 2–3 разноплановые роли (ближайшая / рост / альтернатива), подбирает курсы под разрывы,
+        мероприятия и вакансии; LLM персонализирует тексты и порядок шагов; валидатор отбрасывает любые ссылки вне каталога.
+      requestBody: { content: { application/json: { schema: { type: object, properties: { session_id: { type: string }, count: { type: integer, minimum: 2, maximum: 3 } } } } } }
+      responses: { '201': { description: '{trajectories, source, warnings}' } }
+  /api/v1/trajectories:
+    get:
+      tags: [trajectories]
+      parameters: [{ name: status, in: query, schema: { type: string, enum: [proposed, active, archived] } }]
+      responses: { '200': { description: Траектории, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Trajectory' } } } } } }
+  /api/v1/trajectories/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    get: { tags: [trajectories], responses: { '200': { description: Траектория } } }
+    patch:
+      tags: [trajectories]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { status: { type: string, enum: [active, archived, proposed] } } } } } }
+      responses: { '200': { description: Обновлено } }
+  /api/v1/trajectories/{id}/export.md:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    get: { tags: [trajectories], responses: { '200': { description: План в Markdown } } }
+  /api/v1/trajectories/{id}/export.ics:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    get: { tags: [trajectories], responses: { '200': { description: Календарь iCalendar } } }
+  /api/v1/steps/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    patch:
+      tags: [trajectories]
+      description: Завершённый курс повышает навыки в профиле — следующие рекомендации это учитывают.
+      requestBody: { content: { application/json: { schema: { type: object, properties: { status: { type: string, enum: [todo, in_progress, done, skipped] } } } } } }
+      responses: { '200': { description: Траектория с прогрессом } }
+  /api/v1/feedback:
+    post:
+      tags: [trajectories]
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { target_type: { type: string, enum: [message, trajectory, step, role] }, target_id: { type: string }, rating: { type: integer }, comment: { type: string } } }
+      responses: { '201': { description: Сохранено } }
+  /api/v1/admin/catalog/{kind}:
+    parameters: [{ name: kind, in: path, required: true, schema: { type: string, enum: [skills, roles, courses, events, vacancies] } }]
+    post: { tags: [admin], description: 'Куратор/админ', responses: { '201': { description: 'Создано; unknown_skills — навыки вне справочника' } } }
+  /api/v1/admin/catalog/{kind}/{id}:
+    parameters:
+      - { name: kind, in: path, required: true, schema: { type: string } }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put: { tags: [admin], responses: { '200': { description: Обновлено } } }
+    delete: { tags: [admin], responses: { '204': { description: Удалено } } }
+  /api/v1/admin/import:
+    post:
+      tags: [admin]
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/ImportPayload' } } } }
+      responses: { '200': { description: 'Отчёт: upserted, errors, unknown_skills, skill_suggestions (близкие по смыслу навыки справочника для неизвестных названий)' } }
+  /api/v1/admin/semantic/status:
+    get:
+      tags: [admin]
+      description: 'Состояние семантического индекса: модель, хранилище (pgvector | memory), число проиндексированных элементов по видам, последняя синхронизация и ошибка.'
+      responses: { '200': { description: Статус индекса } }
+  /api/v1/admin/semantic/reindex:
+    post:
+      tags: [admin]
+      description: 'Только админ. Синхронизировать индекс с каталогом; force=true — пересчитать все эмбеддинги и удалить векторы прежних моделей.'
+      parameters: [{ name: force, in: query, schema: { type: boolean } }]
+      responses: { '200': { description: 'Отчёт: embedded, deleted, total, pruned_other_models' }, '409': { description: Семантический поиск выключен } }
+  /api/v1/admin/analytics/overview:
+    get: { tags: [admin], responses: { '200': { description: Ключевые метрики } } }
+  /api/v1/admin/analytics/roles:
+    get: { tags: [admin], responses: { '200': { description: Популярность ролей в траекториях } } }
+  /api/v1/admin/analytics/skill-gaps:
+    get: { tags: [admin], responses: { '200': { description: Самые частые разрывы в навыках студентов } } }
+  /api/v1/admin/analytics/demand:
+    get: { tags: [admin], responses: { '200': { description: Спрос на курсы/мероприятия/вакансии в траекториях } } }
+  /api/v1/admin/analytics/funnel:
+    get: { tags: [admin], responses: { '200': { description: Воронка от регистрации до выполненного шага } } }
+  /api/v1/admin/analytics/coverage:
+    get: { tags: [admin], responses: { '200': { description: Дыры каталога — навыки без курсов, роли без мероприятий и стажировок } } }
+  /api/v1/admin/analytics/llm-usage:
+    get: { tags: [admin], responses: { '200': { description: Токены, латентность, ошибки LLM по задачам } } }
+  /api/v1/admin/safety-flags:
+    get:
+      tags: [admin]
+      parameters: [{ name: open, in: query, schema: { type: boolean, default: true } }]
+      responses: { '200': { description: Сигналы о кризисных состояниях студентов } }
+  /api/v1/admin/safety-flags/{id}/resolve:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    post: { tags: [admin], responses: { '200': { description: Отмечено обработанным } } }
+  /api/v1/admin/students:
+    get: { tags: [admin], responses: { '200': { description: Студенты } } }
+  /api/v1/admin/students/{id}/compare:
+    get:
+      tags: [admin]
+      summary: Сравнение ролей для студента (кабинет куратора)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: roles, in: query, schema: { type: string } }
+      responses:
+        '200': { description: Сравнение, content: { application/json: { schema: { $ref: '#/components/schemas/RoleComparison' } } } }
+  /api/v1/admin/students/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    get: { tags: [admin], responses: { '200': { description: Карточка студента для консультанта } } }
+  /api/v1/admin/users:
+    post: { tags: [admin], description: Только admin — создание кураторов, responses: { '201': { description: Создано } } }
+  /api/v1/integrations/assessments:
+    post:
+      tags: [integrations]
+      security: [{ apiKey: [] }]
+      description: Приём результатов тестов на мягкие навыки из внешних систем (идемпотентно по source+external_id).
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/Assessment' } } } }
+      responses: { '201': { description: Сохранено } }
+  /api/v1/integrations/catalog:
+    post:
+      tags: [integrations]
+      security: [{ apiKey: [] }]
+      description: Синхронизация каталога из LMS / HR-систем / календаря мероприятий (upsert по external_id).
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/ImportPayload' } } } }
+      responses: { '200': { description: Отчёт импорта } }

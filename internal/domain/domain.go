@@ -1,0 +1,350 @@
+// Package domain содержит доменные сущности платформы «Пульс для студентов».
+package domain
+
+import (
+	"errors"
+	"time"
+)
+
+var (
+	ErrNotFound     = errors.New("not found")
+	ErrConflict     = errors.New("conflict")
+	ErrForbidden    = errors.New("forbidden")
+	ErrUnauthorized = errors.New("unauthorized")
+	ErrValidation   = errors.New("validation error")
+	ErrRateLimited  = errors.New("rate limited")
+)
+
+// ---------- Пользователи ----------
+
+type UserRole string
+
+const (
+	RoleStudent UserRole = "student"
+	RoleCurator UserRole = "curator" // карьерный консультант / методист
+	RoleAdmin   UserRole = "admin"
+)
+
+type User struct {
+	ID           string    `json:"id"`
+	Email        string    `json:"email"`
+	PasswordHash string    `json:"-"`
+	FullName     string    `json:"full_name"`
+	Role         UserRole  `json:"role"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+// ---------- Навыки ----------
+
+type SkillCategory string
+
+const (
+	SkillHard SkillCategory = "hard"
+	SkillSoft SkillCategory = "soft"
+)
+
+// Skill — единый справочник навыков, к которому приводятся данные из разных систем.
+type Skill struct {
+	ID       string        `json:"id"` // slug, например "python"
+	Name     string        `json:"name"`
+	Category SkillCategory `json:"category"`
+	Aliases  []string      `json:"aliases"`
+}
+
+// SkillLevel — навык с уровнем 0..5.
+type SkillLevel struct {
+	Skill  string  `json:"skill"`
+	Level  float64 `json:"level"`
+	Source string  `json:"source,omitempty"` // self | assessment | dialog | course
+}
+
+// ---------- Профиль студента ----------
+
+type StudentProfile struct {
+	UserID       string       `json:"user_id"`
+	University   string       `json:"university"`
+	Faculty      string       `json:"faculty"`
+	Specialty    string       `json:"specialty"`
+	CourseYear   int          `json:"course_year"`
+	City         string       `json:"city"`
+	About        string       `json:"about"`
+	Goals        string       `json:"goals"`
+	Skills       []SkillLevel `json:"skills"`
+	Interests    []string     `json:"interests"`
+	Values       []string     `json:"values"`      // что важно в работе: удалёнка, доход, творчество...
+	Constraints  []string     `json:"constraints"` // ограничения: только онлайн, мало времени...
+	Experience   []string     `json:"experience"`
+	LikedRoles   []string     `json:"liked_roles"`    // id ролей, которые «откликнулись» в диалоге
+	DislikedRole []string     `json:"disliked_roles"` // id ролей, которые не понравились
+	PreferFormat string       `json:"prefer_format"`  // online | offline | any
+	WeeklyHours  int          `json:"weekly_hours"`   // сколько часов в неделю готов учиться
+	Completeness float64      `json:"completeness"`
+	Missing      []string     `json:"missing"`
+	UpdatedAt    time.Time    `json:"updated_at"`
+}
+
+// ---------- Результаты тестов ----------
+
+type Assessment struct {
+	ID         string             `json:"id"`
+	UserID     string             `json:"user_id"`
+	Source     string             `json:"source"` // имя внешней системы
+	Kind       string             `json:"kind"`   // soft_skills | riasec | motivation ...
+	Scores     map[string]float64 `json:"scores"` // навык/шкала -> 0..100
+	Summary    string             `json:"summary"`
+	ExternalID string             `json:"external_id,omitempty"`
+	TakenAt    time.Time          `json:"taken_at"`
+	CreatedAt  time.Time          `json:"created_at"`
+}
+
+// ---------- Каталог ----------
+
+type RequiredSkill struct {
+	Skill  string  `json:"skill"`
+	Level  float64 `json:"level"`  // требуемый уровень 1..5
+	Weight float64 `json:"weight"` // важность 0..1
+}
+
+type JobRole struct {
+	ID          string          `json:"id"`
+	ExternalID  string          `json:"external_id,omitempty"`
+	Title       string          `json:"title"`
+	Area        string          `json:"area"` // направление: it, data, design, marketing...
+	Description string          `json:"description"`
+	DayInLife   string          `json:"day_in_life"`
+	Skills      []RequiredSkill `json:"skills"`
+	Tags        []string        `json:"tags"`   // интересы, с которыми связана роль
+	Values      []string        `json:"values"` // какие ценности роль удовлетворяет
+	SalaryFrom  int             `json:"salary_from"`
+	SalaryTo    int             `json:"salary_to"`
+	Outlook     string          `json:"outlook"` // перспективы рынка
+	EntryLevel  string          `json:"entry_level"`
+	CreatedAt   time.Time       `json:"created_at"`
+}
+
+type CourseSkill struct {
+	Skill string  `json:"skill"`
+	Gain  float64 `json:"gain"` // насколько поднимает уровень (0..5)
+	Level float64 `json:"level"`
+}
+
+type Course struct {
+	ID            string        `json:"id"`
+	ExternalID    string        `json:"external_id,omitempty"`
+	Title         string        `json:"title"`
+	Description   string        `json:"description"`
+	Provider      string        `json:"provider"`
+	Format        string        `json:"format"` // online | offline | hybrid
+	Level         string        `json:"level"`  // beginner | intermediate | advanced
+	DurationHours int           `json:"duration_hours"`
+	Skills        []CourseSkill `json:"skills"`
+	URL           string        `json:"url"`
+	Price         int           `json:"price"`
+	StartsAt      *time.Time    `json:"starts_at,omitempty"`
+	IsActive      bool          `json:"is_active"`
+}
+
+type Event struct {
+	ID             string    `json:"id"`
+	ExternalID     string    `json:"external_id,omitempty"`
+	Title          string    `json:"title"`
+	Kind           string    `json:"kind"` // masterclass | meetup | webinar | hackathon | excursion
+	Description    string    `json:"description"`
+	ExpertName     string    `json:"expert_name"`
+	ExpertPosition string    `json:"expert_position"`
+	StartsAt       time.Time `json:"starts_at"`
+	DurationMin    int       `json:"duration_min"`
+	Format         string    `json:"format"`
+	Location       string    `json:"location"`
+	Skills         []string  `json:"skills"`
+	RoleIDs        []string  `json:"role_ids"`
+	URL            string    `json:"url"`
+	Capacity       int       `json:"capacity"`
+}
+
+type Vacancy struct {
+	ID          string          `json:"id"`
+	ExternalID  string          `json:"external_id,omitempty"`
+	Title       string          `json:"title"`
+	Company     string          `json:"company"`
+	RoleID      string          `json:"role_id"`
+	Level       string          `json:"level"` // internship | junior | trainee
+	Description string          `json:"description"`
+	Skills      []RequiredSkill `json:"skills"`
+	City        string          `json:"city"`
+	Format      string          `json:"format"`
+	SalaryFrom  int             `json:"salary_from"`
+	SalaryTo    int             `json:"salary_to"`
+	URL         string          `json:"url"`
+	IsActive    bool            `json:"is_active"`
+	PublishedAt time.Time       `json:"published_at"`
+}
+
+// ---------- Диалог ----------
+
+type SessionMode string
+
+const (
+	ModeExplore  SessionMode = "explore"  // свободная профориентационная беседа
+	ModeRoleplay SessionMode = "roleplay" // «примерка» роли: симуляция рабочего дня
+)
+
+type DialogStage string
+
+const (
+	StageAcquaintance DialogStage = "acquaintance" // знакомство
+	StageExploration  DialogStage = "exploration"  // исследование интересов и ценностей
+	StageTryOn        DialogStage = "try_on"       // примерка ролей
+	StageReady        DialogStage = "ready"        // достаточно данных для траекторий
+	StageFollowUp     DialogStage = "follow_up"    // траектории выданы, сопровождение
+)
+
+type SessionState struct {
+	Stage           DialogStage `json:"stage"`
+	Turns           int         `json:"turns"`
+	Mood            string      `json:"mood"`
+	DiscussedRoles  []string    `json:"discussed_roles"`
+	OpenQuestions   []string    `json:"open_questions"`
+	NextFocus       string      `json:"next_focus"`
+	ReadyForPlans   bool        `json:"ready_for_plans"`
+	SafetyTriggered bool        `json:"safety_triggered"`
+	Summary         string      `json:"summary"` // сжатая память о диалоге
+	// Quiz — идущий мини-тест soft skills (nil — теста нет); QuizDone — тест в этой беседе пройден.
+	Quiz     *QuizState `json:"quiz,omitempty"`
+	QuizDone bool       `json:"quiz_done,omitempty"`
+}
+
+// QuizState — прогресс мини-теста soft skills внутри беседы.
+type QuizState struct {
+	Questions []string     `json:"questions"`
+	Orders    []string     `json:"orders"` // порядок вариантов: показанная A = исходный Orders[i][0]
+	Index     int          `json:"index"`  // текущий вопрос (с 0)
+	Answers   []QuizAnswer `json:"answers"`
+	Unclear   int          `json:"unclear"` // сколько раз подряд ответ не удалось сопоставить
+	StartedAt time.Time    `json:"started_at"`
+}
+
+type QuizAnswer struct {
+	Question string `json:"question"`
+	Option   string `json:"option,omitempty"` // исходный ключ; пусто — пропущен
+	Via      string `json:"via"`              // letter (буква или кнопка) | llm | similarity | skip
+}
+
+type ChatSession struct {
+	ID        string       `json:"id"`
+	UserID    string       `json:"user_id"`
+	Mode      SessionMode  `json:"mode"`
+	RoleID    string       `json:"role_id,omitempty"`
+	Title     string       `json:"title"`
+	State     SessionState `json:"state"`
+	Status    string       `json:"status"` // active | closed
+	CreatedAt time.Time    `json:"created_at"`
+	UpdatedAt time.Time    `json:"updated_at"`
+}
+
+type ChatMessage struct {
+	ID        string         `json:"id"`
+	SessionID string         `json:"session_id"`
+	Role      string         `json:"role"` // user | assistant
+	Content   string         `json:"content"`
+	Meta      map[string]any `json:"meta,omitempty"`
+	CreatedAt time.Time      `json:"created_at"`
+}
+
+// ---------- Траектории ----------
+
+type TrajectoryKind string
+
+const (
+	TrajectoryNearest     TrajectoryKind = "nearest"     // ближайшая к текущему профилю
+	TrajectoryGrowth      TrajectoryKind = "growth"      // амбициозная, с ростом
+	TrajectoryAlternative TrajectoryKind = "alternative" // альтернативное направление
+)
+
+type Trajectory struct {
+	ID         string             `json:"id"`
+	UserID     string             `json:"user_id"`
+	SessionID  string             `json:"session_id,omitempty"`
+	RoleID     string             `json:"role_id"`
+	RoleTitle  string             `json:"role_title"`
+	Kind       TrajectoryKind     `json:"kind"`
+	Title      string             `json:"title"`
+	Summary    string             `json:"summary"`
+	Rationale  string             `json:"rationale"`
+	MatchScore float64            `json:"match_score"`
+	Breakdown  map[string]float64 `json:"breakdown"`
+	Gaps       []SkillGap         `json:"gaps"`
+	Status     string             `json:"status"` // proposed | active | archived
+	Source     string             `json:"source"` // llm | rules
+	Steps      []TrajectoryStep   `json:"steps"`
+	Progress   float64            `json:"progress"`
+	CreatedAt  time.Time          `json:"created_at"`
+	UpdatedAt  time.Time          `json:"updated_at"`
+}
+
+type StepKind string
+
+const (
+	StepCourse  StepKind = "course"
+	StepEvent   StepKind = "event"
+	StepVacancy StepKind = "vacancy"
+	StepAction  StepKind = "action" // самостоятельное действие: пет-проект, разговор с экспертом...
+)
+
+type TrajectoryStep struct {
+	ID           string     `json:"id"`
+	TrajectoryID string     `json:"trajectory_id"`
+	Order        int        `json:"order"`
+	Kind         StepKind   `json:"kind"`
+	RefID        string     `json:"ref_id,omitempty"`
+	Title        string     `json:"title"`
+	Description  string     `json:"description"`
+	Skills       []string   `json:"skills"`
+	WeekFrom     int        `json:"week_from"`
+	WeekTo       int        `json:"week_to"`
+	Status       string     `json:"status"` // todo | in_progress | done | skipped
+	CompletedAt  *time.Time `json:"completed_at,omitempty"`
+	URL          string     `json:"url,omitempty"`
+	StartsAt     *time.Time `json:"starts_at,omitempty"`
+}
+
+type SkillGap struct {
+	Skill    string  `json:"skill"`
+	Name     string  `json:"name"`
+	Current  float64 `json:"current"`
+	Required float64 `json:"required"`
+	Weight   float64 `json:"weight"`
+}
+
+// ---------- Обратная связь, безопасность, учёт LLM ----------
+
+type Feedback struct {
+	ID         string    `json:"id"`
+	UserID     string    `json:"user_id"`
+	TargetType string    `json:"target_type"` // message | trajectory | step | role
+	TargetID   string    `json:"target_id"`
+	Rating     int       `json:"rating"` // -1 | 1 или 1..5
+	Comment    string    `json:"comment"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+type SafetyFlag struct {
+	ID        string    `json:"id"`
+	UserID    string    `json:"user_id"`
+	SessionID string    `json:"session_id"`
+	Category  string    `json:"category"` // distress | self_harm | abuse
+	Excerpt   string    `json:"excerpt"`
+	Resolved  bool      `json:"resolved"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type LLMUsage struct {
+	Provider     string `json:"provider"`
+	Model        string `json:"model"`
+	Purpose      string `json:"purpose"`
+	InputTokens  int64  `json:"input_tokens"`
+	OutputTokens int64  `json:"output_tokens"`
+	LatencyMS    int64  `json:"latency_ms"`
+	UserID       string `json:"user_id"`
+	OK           bool   `json:"ok"`
+}

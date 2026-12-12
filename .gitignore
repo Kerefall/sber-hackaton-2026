@@ -1,0 +1,7 @@
+bin/
+.env
+*.exe
+*.test
+*.out
+coverage.*
+.claude/hillclimb/**/traces/

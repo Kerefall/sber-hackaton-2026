@@ -1,0 +1,5 @@
+bin
+.git
+.env
+*.exe
+scripts/demo.ps1

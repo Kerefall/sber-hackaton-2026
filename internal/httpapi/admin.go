@@ -1,0 +1,184 @@
+package httpapi
+
+import (
+	"net/http"
+
+	"github.com/pulse/career-assistant/internal/domain"
+	"github.com/pulse/career-assistant/internal/service"
+)
+
+// upsertCatalog — POST /admin/catalog/{kind} (создать) и PUT /admin/catalog/{kind}/{id} (обновить).
+func (s *Server) upsertCatalog(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id := r.PathValue("id")
+	var (
+		res     any
+		unknown []string
+		err     error
+	)
+	switch r.PathValue("kind") {
+	case "skills":
+		var sk domain.Skill
+		if err = decode(r, &sk); err == nil {
+			if id != "" {
+				sk.ID = id
+			}
+			err = s.svc.SaveSkill(ctx, sk)
+			res = sk
+		}
+	case "roles":
+		var v domain.JobRole
+		if err = decode(r, &v); err == nil {
+			v.ID = id
+			unknown, err = s.svc.SaveRole(ctx, &v)
+			res = v
+		}
+	case "courses":
+		var v domain.Course
+		if err = decode(r, &v); err == nil {
+			v.ID = id
+			unknown, err = s.svc.SaveCourse(ctx, &v)
+			res = v
+		}
+	case "events":
+		var v domain.Event
+		if err = decode(r, &v); err == nil {
+			v.ID = id
+			unknown, err = s.svc.SaveEvent(ctx, &v)
+			res = v
+		}
+	case "vacancies":
+		var v domain.Vacancy
+		if err = decode(r, &v); err == nil {
+			v.ID = id
+			unknown, err = s.svc.SaveVacancy(ctx, &v)
+			res = v
+		}
+	default:
+		err = domain.ErrNotFound
+	}
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	status := 201
+	if id != "" {
+		status = 200
+	}
+	writeJSON(w, status, map[string]any{"item": res, "unknown_skills": nonNil(unknown)})
+}
+
+func (s *Server) deleteCatalog(w http.ResponseWriter, r *http.Request) {
+	if err := s.svc.DeleteCatalogItem(r.Context(), r.PathValue("kind"), r.PathValue("id")); err != nil {
+		writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) importCatalog(w http.ResponseWriter, r *http.Request) {
+	var in service.ImportPayload
+	if err := decode(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	rep, err := s.svc.Import(r.Context(), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, rep)
+}
+
+func (s *Server) analyticsOverview(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.Overview(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}
+
+func (s *Server) analyticsRoles(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.RoleStats(r.Context())
+	respond(w, res, err)
+}
+
+func (s *Server) analyticsGaps(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.SkillGaps(r.Context())
+	respond(w, res, err)
+}
+
+func (s *Server) analyticsDemand(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.CatalogDemand(r.Context())
+	respond(w, res, err)
+}
+
+func (s *Server) analyticsFunnel(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.Funnel(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}
+
+func (s *Server) analyticsCoverage(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.CatalogCoverage(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}
+
+func (s *Server) analyticsLLM(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.LLMUsage(r.Context())
+	respond(w, res, err)
+}
+
+func (s *Server) safetyFlags(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.SafetyFlags(r.Context(), r.URL.Query().Get("open") != "false")
+	respond(w, res, err)
+}
+
+func (s *Server) resolveFlag(w http.ResponseWriter, r *http.Request) {
+	if err := s.svc.ResolveSafetyFlag(r.Context(), r.PathValue("id")); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]string{"status": "resolved"})
+}
+
+func (s *Server) listStudents(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.ListUsers(r.Context(), "student", qInt(r, "limit", 50), qInt(r, "offset", 0))
+	respond(w, res, err)
+}
+
+func (s *Server) studentCard(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.StudentCard(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}
+
+func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Email    string          `json:"email"`
+		Password string          `json:"password"`
+		FullName string          `json:"full_name"`
+		Role     domain.UserRole `json:"role"`
+	}
+	if err := decode(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	u, err := s.svc.CreateStaff(r.Context(), in.Email, in.Password, in.FullName, in.Role)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 201, u)
+}
