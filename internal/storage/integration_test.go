@@ -885,3 +885,49 @@ func TestIntegrationExportAndDelete(t *testing.T) {
 		t.Fatalf("повторное удаление: %v", err)
 	}
 }
+
+// Тренажёр собеседования: лимит в сутки, ответы, завершение, чужая попытка.
+func TestIntegrationInterviews(t *testing.T) {
+	s, ctx := needDB(t)
+	u, other := newUser(t, s, ctx), newUser(t, s, ctx)
+	qs := []map[string]any{{"n": 1}, {"n": 2}}
+	iv, err := s.CreateInterview(ctx, u, "", "Аналитик", qs, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateInterview(ctx, u, "", "Аналитик", qs, 2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateInterview(ctx, u, "", "Аналитик", qs, 2); !errors.Is(err, domain.ErrRateLimited) {
+		t.Fatalf("лимит в сутки: %v", err)
+	}
+	finish := func(iv *Interview) (any, error) {
+		var m map[string]any
+		_ = json.Unmarshal(iv.Answers, &m)
+		if len(m) == 2 {
+			return map[string]any{"score": 4}, nil
+		}
+		return nil, nil
+	}
+	if _, err := s.SaveInterviewAnswer(ctx, iv.ID, other, 1, "x", finish); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("чужая попытка: %v", err)
+	}
+	got, err := s.SaveInterviewAnswer(ctx, iv.ID, u, 1, map[string]string{"text": "первый"}, finish)
+	if err != nil || got.Status != "started" {
+		t.Fatalf("первый ответ: %v %+v", err, got)
+	}
+	got, _ = s.SaveInterviewAnswer(ctx, iv.ID, u, 1, map[string]string{"text": "переписал"}, finish)
+	if !strings.Contains(string(got.Answers), "переписал") || strings.Contains(string(got.Answers), "первый") {
+		t.Fatalf("повторный ответ заменяет прежний: %s", got.Answers)
+	}
+	got, _ = s.SaveInterviewAnswer(ctx, iv.ID, u, 2, map[string]string{"text": "второй"}, finish)
+	if got.Status != "finished" || got.FinishedAt == nil || !strings.Contains(string(got.Summary), "score") {
+		t.Fatalf("завершение: %+v", got)
+	}
+	if _, err := s.SaveInterviewAnswer(ctx, iv.ID, u, 1, "x", finish); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("после завершения: %v", err)
+	}
+	if list, _ := s.ListInterviews(ctx, u); len(list) != 2 {
+		t.Fatalf("список: %d", len(list))
+	}
+}

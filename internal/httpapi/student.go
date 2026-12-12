@@ -445,3 +445,58 @@ func (s *Server) deleteMyAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(204)
 }
+
+// ---------- тренажёр собеседования ----------
+
+func (s *Server) startInterview(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		RoleID string `json:"role_id"`
+	}
+	if r.ContentLength != 0 {
+		if err := decode(r, &in); err != nil {
+			writeError(w, err)
+			return
+		}
+	}
+	res, err := s.svc.StartInterview(r.Context(), claimsFrom(r).UserID, in.RoleID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 201, res)
+}
+
+func (s *Server) listInterviews(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.ListInterviews(r.Context(), claimsFrom(r).UserID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"interviews": res})
+}
+
+func (s *Server) getInterview(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.GetInterview(r.Context(), claimsFrom(r).UserID, r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}
+
+func (s *Server) answerInterview(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		N    int    `json:"n"`
+		Text string `json:"text"`
+	}
+	if err := decode(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	res, err := s.svc.AnswerInterview(r.Context(), claimsFrom(r).UserID, r.PathValue("id"), in.N, in.Text)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}

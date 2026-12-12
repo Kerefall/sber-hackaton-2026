@@ -102,6 +102,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/me/digest", auth(s.digest))
 
 	// --- портфолио и резюме ---
+	mux.Handle("POST /api/v1/interviews", auth(s.startInterview))
+	mux.Handle("GET /api/v1/interviews", auth(s.listInterviews))
+	mux.Handle("GET /api/v1/interviews/{id}", auth(s.getInterview))
+	mux.Handle("POST /api/v1/interviews/{id}/answers", auth(s.answerInterview))
 	mux.Handle("GET /api/v1/me/export", auth(s.exportMyData))
 	mux.Handle("DELETE /api/v1/me", auth(s.deleteMyAccount))
 	mux.Handle("GET /api/v1/me/telegram", auth(s.telegramStatus))

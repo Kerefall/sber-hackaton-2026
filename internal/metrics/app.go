@@ -17,6 +17,8 @@ var (
 	Notifications    = Default.Counter("pulse_notifications_total", "Созданные уведомления по типу.", "kind")
 	EventSignups     = Default.Counter("pulse_event_signups_total", "Записи на мероприятия по результату (registered|waitlisted|cancelled|promoted).", "result")
 	SkillChecks      = Default.Counter("pulse_skill_checks_total", "Завершённые проверки навыков по навыку и подтверждённому уровню (0..4).", "skill", "level")
+	Interviews       = Default.Counter("pulse_interviews_total", "Тренировочные собеседования (started|finished).", "event")
+	InterviewAnswers = Default.Counter("pulse_interview_answers_total", "Разобранные ответы тренажёра по баллу и источнику разбора.", "score", "source")
 	AccountActions   = Default.Counter("pulse_account_actions_total", "Выгрузка и удаление своих данных (export|delete).", "action")
 	TelegramMessages = Default.Counter("pulse_telegram_messages_total", "Доставка уведомлений в Telegram (sent|failed|blocked).", "result")
 	TelegramLinks    = Default.Counter("pulse_telegram_links_total", "Привязка Telegram (linked|expired|unlinked).", "event")
