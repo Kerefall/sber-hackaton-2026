@@ -1078,6 +1078,15 @@ paths:
         '200': { description: Задача в новом статусе }
         '400': { description: Ошибки проверки или нет комментария }
         '409': { description: Задача уже в другом статусе }
+  /api/v1/admin/analytics/cohorts:
+    get:
+      tags: [admin]
+      description: 'Когорты по неделе регистрации (МСК): удержание по неделям после регистрации (последняя неделя помечена partial — она ещё идёт), воронка внутри когорты (диалог → планы → принятый план → пройденный шаг → проверка навыка → стажировка/оффер/работа), активные по календарным неделям (новые и вернувшиеся), средневзвешенное удержание через 1 и 4 недели. Определение активности — в activity_definition.'
+      parameters:
+        - { name: weeks, in: query, schema: { type: integer, minimum: 1, maximum: 52, default: 12 } }
+      responses:
+        '200': { description: 'weeks, cohorts, weekly_active, retention_w1, retention_w4, summary, activity_definition' }
+        '400': { description: weeks вне 1..52 }
   /api/v1/admin/catalog/freshness:
     get:
       tags: [admin]

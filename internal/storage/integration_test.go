@@ -1205,3 +1205,63 @@ func TestIntegrationSkillQuestions(t *testing.T) {
 		t.Fatal("tier вне 2..4 должен отклоняться")
 	}
 }
+
+func TestIntegrationCohorts(t *testing.T) {
+	s, ctx := needDB(t)
+	// будущие даты изолируют тест от пользователей других тестов
+	msk := time.FixedZone("MSK", 3*3600)
+	at := func(d string) time.Time {
+		tm, err := time.ParseInLocation("2006-01-02 15:04", d, msk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tm
+	}
+	u1, u2, u3 := newUser(t, s, ctx), newUser(t, s, ctx), newUser(t, s, ctx)
+	for u, reg := range map[string]string{u1: "2030-01-08 10:00", u2: "2030-01-08 23:30", u3: "2030-01-16 12:00"} {
+		if _, err := s.pool.Exec(ctx, `UPDATE users SET created_at = $2 WHERE id = $1`, u, at(reg)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	act := func(u, when, kind string) {
+		t.Helper()
+		if _, err := s.pool.Exec(ctx, `INSERT INTO outcomes(user_id, kind, happened_on, created_at) VALUES ($1, $3, $2::date, $2)`, u, at(when), kind); err != nil {
+			t.Fatal(err)
+		}
+	}
+	act(u1, "2030-01-09 12:00", "interview")
+	act(u1, "2030-01-15 12:00", "interview")
+	act(u1, "2030-01-15 18:00", "interview") // два действия на неделе — один активный
+	act(u1, "2030-01-21 00:30", "internship") // понедельник по МСК (в UTC — ещё воскресенье)
+	act(u2, "2030-01-10 12:00", "interview")
+	act(u3, "2030-01-22 12:00", "interview")
+
+	rows, err := s.Cohorts(ctx, at("2030-01-29 12:00"), 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("когорты: %+v", rows)
+	}
+	a, b := rows[0], rows[1]
+	if a.Week.Format("2006-01-02") != "2030-01-07" || a.Size != 2 || fmt.Sprint(a.Active) != "[2 1 1 0]" || a.Outcome != 1 {
+		t.Fatalf("когорта A: %+v", a)
+	}
+	if b.Week.Format("2006-01-02") != "2030-01-14" || b.Size != 1 || fmt.Sprint(b.Active) != "[0 1 0]" || b.Outcome != 0 {
+		t.Fatalf("когорта B: %+v", b)
+	}
+	wa, err := s.WeeklyActive(ctx, at("2030-01-29 12:00"), 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, w := range wa {
+		got[w.Week.Format("2006-01-02")] = fmt.Sprintf("%d/%d/%d", w.Active, w.New, w.Returned)
+	}
+	want := map[string]string{"2030-01-07": "2/2/0", "2030-01-14": "1/0/1", "2030-01-21": "2/0/2"}
+	for k, v := range want {
+		if got[k] != v {
+			t.Fatalf("активные по неделям: %v", got)
+		}
+	}
+}
