@@ -150,3 +150,64 @@ func (s *Server) runNotifier(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, res)
 }
+
+func (s *Server) portfolio(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.Portfolio(r.Context(), claimsFrom(r).UserID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"items": res})
+}
+
+func (s *Server) addPortfolioItem(w http.ResponseWriter, r *http.Request) {
+	var in service.PortfolioInput
+	if err := decode(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	res, err := s.svc.AddPortfolioItem(r.Context(), claimsFrom(r).UserID, in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 201, res)
+}
+
+func (s *Server) updatePortfolioItem(w http.ResponseWriter, r *http.Request) {
+	var in service.PortfolioInput
+	if err := decode(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	res, err := s.svc.UpdatePortfolioItem(r.Context(), claimsFrom(r).UserID, r.PathValue("id"), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}
+
+func (s *Server) deletePortfolioItem(w http.ResponseWriter, r *http.Request) {
+	if err := s.svc.DeletePortfolioItem(r.Context(), claimsFrom(r).UserID, r.PathValue("id")); err != nil {
+		writeError(w, err)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+// resume — резюме под целевую роль: JSON по умолчанию, Markdown при ?format=md.
+func (s *Server) resume(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.BuildResume(r.Context(), claimsFrom(r).UserID, r.URL.Query().Get("role_id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if r.URL.Query().Get("format") == "md" {
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="resume.md"`)
+		_, _ = w.Write([]byte(res.Markdown))
+		return
+	}
+	writeJSON(w, 200, res)
+}

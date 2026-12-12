@@ -416,8 +416,19 @@ func (s *Service) SetStepStatus(ctx context.Context, userID, stepID, status stri
 				}); err != nil {
 					return nil, err
 				}
+				s.addAutoPortfolio(ctx, courseItem(userID, c))
 			}
 		}
+	}
+	// мини-проект из траектории попадает в портфолио — студенту останется добавить ссылку
+	if status == "done" && st.Kind == domain.StepAction && strings.HasPrefix(st.Title, "Мини-проект") {
+		t, _ := s.store.GetTrajectory(ctx, st.TrajectoryID)
+		title := st.Title
+		if t != nil && t.RoleTitle != "" {
+			title = "Мини-проект: " + t.RoleTitle
+		}
+		s.addAutoPortfolio(ctx, domain.PortfolioItem{UserID: userID, Kind: "project", Title: title, Description: st.Description,
+			Skills: st.Skills, RefKind: "step", RefID: st.ID})
 	}
 	return s.GetTrajectory(ctx, userID, domain.RoleStudent, st.TrajectoryID)
 }

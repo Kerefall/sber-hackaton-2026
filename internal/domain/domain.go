@@ -373,6 +373,25 @@ type Notification struct {
 	CreatedAt time.Time  `json:"created_at"`
 }
 
+// ---------- Портфолио ----------
+
+type PortfolioItem struct {
+	ID          string    `json:"id"`
+	UserID      string    `json:"-"`
+	Kind        string    `json:"kind"` // project | course | event | experience | achievement
+	Title       string    `json:"title"`
+	Description string    `json:"description"`
+	URL         string    `json:"url,omitempty"`
+	Skills      []string  `json:"skills"`
+	Source      string    `json:"source"` // manual | trajectory | resume
+	RefKind     string    `json:"ref_kind,omitempty"`
+	RefID       string    `json:"ref_id,omitempty"`
+	OccurredAt  time.Time `json:"occurred_at"`
+	Hidden      bool      `json:"hidden"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
 // ---------- Обратная связь, безопасность, учёт LLM ----------
 
 type Feedback struct {

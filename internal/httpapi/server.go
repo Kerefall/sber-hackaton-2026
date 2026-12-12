@@ -94,6 +94,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/notifications/read", auth(s.readNotifications))
 	mux.Handle("GET /api/v1/me/digest", auth(s.digest))
 
+	// --- портфолио и резюме ---
+	mux.Handle("GET /api/v1/portfolio", auth(s.portfolio))
+	mux.Handle("POST /api/v1/portfolio", auth(s.addPortfolioItem))
+	mux.Handle("PATCH /api/v1/portfolio/{id}", auth(s.updatePortfolioItem))
+	mux.Handle("DELETE /api/v1/portfolio/{id}", auth(s.deletePortfolioItem))
+	mux.Handle("GET /api/v1/resume", auth(s.resume))
+
 	// --- диалог ---
 	mux.Handle("POST /api/v1/sessions", auth(s.createSession))
 	mux.Handle("GET /api/v1/sessions", auth(s.listSessions))

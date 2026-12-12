@@ -97,6 +97,11 @@ func (s *Service) MarkAttendance(ctx context.Context, eventID, userID string, at
 	if _, err := s.store.SetEventStepStatus(ctx, userID, eventID, status); err != nil {
 		return nil, err
 	}
+	if attended {
+		if ev, err := s.store.GetEvent(ctx, eventID); err == nil {
+			s.addAutoPortfolio(ctx, eventItem(userID, ev))
+		}
+	}
 	return reg, nil
 }
 
