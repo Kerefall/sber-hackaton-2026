@@ -27,8 +27,10 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
+	"github.com/pulse/career-assistant/internal/ability"
 	"github.com/pulse/career-assistant/internal/domain"
 	"github.com/pulse/career-assistant/internal/officeread"
 	"github.com/pulse/career-assistant/internal/service"
@@ -39,7 +41,14 @@ func main() {
 	contentPath := flag.String("content", "data/partner/Контент_раздел_Развитие.xlsx", "выгрузка контента (.xlsx)")
 	basePath := flag.String("base", "internal/seed/catalog_demo.json", "откуда взять справочник навыков")
 	out := flag.String("out", "internal/seed/catalog_sber.json", "куда записать каталог")
+	logicPath := flag.String("logic", "data/partner/Тест способностей. Логическая секция.xlsx", "выгрузка логической секции")
+	numericPath := flag.String("numeric", "data/partner/Тест способностей. Числовая секция.xlsx", "выгрузка числовой секции")
+	normsOut := flag.String("norms", "internal/ability/norms.json", "куда записать распределение баллов")
 	flag.Parse()
+
+	if err := buildNorms([]string{*logicPath, *numericPath}, *normsOut); err != nil {
+		log.Fatal(err)
+	}
 
 	cat, stats, err := build(*jobsPath, *contentPath, *basePath)
 	if err != nil {
@@ -53,6 +62,44 @@ func main() {
 		log.Fatal(err)
 	}
 	fmt.Println(stats)
+}
+
+// buildNorms считает, сколько человек набрали каждый балл в каждой секции теста способностей.
+// В файл попадают только счётчики — ни PersonId, ни дат.
+func buildNorms(paths []string, out string) error {
+	n := ability.Norms{}
+	for _, p := range paths {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		sheets, err := officeread.ReadXLSX(raw)
+		if err != nil {
+			return fmt.Errorf("%s: %w", p, err)
+		}
+		res, rep, err := ability.Parse(sheets[0].Rows)
+		if err != nil {
+			return fmt.Errorf("%s: %w", p, err)
+		}
+		latest := map[string]ability.Result{}
+		for _, r := range res {
+			if cur, ok := latest[r.PersonID]; !ok || r.Attempt > cur.Attempt {
+				latest[r.PersonID] = r
+			}
+		}
+		if n[rep.Test] == nil {
+			n[rep.Test] = map[string]int{}
+		}
+		for _, r := range latest {
+			n[rep.Test][strconv.FormatFloat(r.Score, 'f', -1, 64)]++
+		}
+		fmt.Printf("%s: людей %d, незавершённых попыток %d, битых строк %d\n", rep.Test, len(latest), rep.InProgress, rep.Invalid)
+	}
+	b, err := json.MarshalIndent(n, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(out, append(b, '\n'), 0o644)
 }
 
 // Catalog — формат internal/seed (тот же, что у демо-каталога).

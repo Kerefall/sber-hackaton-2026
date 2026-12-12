@@ -134,6 +134,13 @@ func RankRolesWith(cat *Catalog, p *domain.StudentProfile, skills map[string]flo
 			score -= 0.4
 			m.Breakdown["disliked_in_dialog"] = -0.4
 		}
+		if fit, notes := aptitudeFit(p.Abilities, r.Area); notes != nil {
+			// результаты тестов способностей слегка сдвигают оценку: ±0.04 максимум
+			adj := round2(0.08 * (fit - 0.5))
+			score += adj
+			m.Breakdown["aptitude"] = round2(fit)
+			m.Matched["aptitude"] = notes
+		}
 		if d := roleFeedback(p.Ratings, r.ID); d != 0 {
 			score += d
 			m.Breakdown["feedback"] = d

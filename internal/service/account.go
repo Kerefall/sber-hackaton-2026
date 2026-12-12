@@ -25,6 +25,11 @@ func (s *Service) ExportMyData(ctx context.Context, userID string) (*DataExport,
 	if err != nil {
 		return nil, err
 	}
+	if rs, err := s.store.AbilityResults(ctx, userID); err == nil && len(rs) > 0 {
+		if b, err := json.Marshal(rs); err == nil {
+			data["ability_results"] = b
+		}
+	}
 	metrics.AccountActions.Inc("export")
 	return &DataExport{ExportedAt: time.Now().UTC(), Data: data,
 		Note: "Все данные, которые платформа хранит о тебе: профиль, беседы, траектории, записи, уведомления, портфолио. " +

@@ -94,6 +94,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/events/{id}/registration", auth(s.registerForEvent))
 	mux.Handle("DELETE /api/v1/events/{id}/registration", auth(s.cancelEventRegistration))
 	mux.Handle("GET /api/v1/me/events", auth(s.myEvents))
+	mux.Handle("GET /api/v1/me/ability", auth(s.myAbility))
 	mux.Handle("GET /api/v1/events/{id}/calendar.ics", auth(s.eventICS))
 	mux.Handle("GET /api/v1/me/calendar.ics", auth(s.myCalendarICS))
 	mux.Handle("GET /api/v1/me/calendar/feed", auth(s.calendarFeedStatus))
@@ -172,6 +173,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/v1/admin/catalog/{kind}/{id}", content(s.deleteCatalog))
 	mux.Handle("POST /api/v1/admin/import", content(s.importCatalog))
 	mux.Handle("POST /api/v1/admin/import/csv", content(s.importCSV))
+	// результаты тестов способностей — данные студентов: только куратор и админ
+	mux.Handle("POST /api/v1/admin/ability-tests/import", staff(s.importAbility))
+	mux.Handle("PUT /api/v1/admin/students/{id}/person-id", staff(s.linkPersonID))
 	mux.Handle("GET /api/v1/admin/import/csv/template", content(s.csvTemplate))
 	mux.Handle("GET /api/v1/admin/semantic/status", content(s.semanticStatus))
 	mux.Handle("POST /api/v1/admin/semantic/reindex", admin(s.semanticReindex))
@@ -216,6 +220,7 @@ func (s *Server) Handler() http.Handler {
 	// --- интеграции внешних систем (X-API-Key) ---
 	mux.Handle("POST /api/v1/integrations/assessments", integration(s.integrationAssessment))
 	mux.Handle("POST /api/v1/integrations/catalog", integration(s.importCatalog))
+	mux.Handle("POST /api/v1/integrations/ability-results", integration(s.integrationAbility))
 
 	return s.recoverer(s.requestLog(s.cors(mux)))
 }

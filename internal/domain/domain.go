@@ -81,6 +81,9 @@ type StudentProfile struct {
 	PreferFormat string       `json:"prefer_format"`  // online | offline | any
 	WeeklyHours  int          `json:"weekly_hours"`   // сколько часов в неделю готов учиться
 	Completeness float64      `json:"completeness"`
+	// Abilities — результаты тестов способностей платформы (logic / numeric); подгружаются по PersonId,
+	// в профиле не хранятся.
+	Abilities map[string]AbilityScore `json:"abilities,omitempty"`
 	// Ratings — личные оценки студента (лайки/дизлайки); заполняется при подборе, в базе профиля не хранится.
 	Ratings   *RatingPrefs `json:"-"`
 	Missing   []string     `json:"missing"`
@@ -88,6 +91,14 @@ type StudentProfile struct {
 }
 
 // ---------- Результаты тестов ----------
+
+// AbilityScore — итог секции теста способностей: доля решённого и место в выборке партнёра.
+type AbilityScore struct {
+	Percent    float64 `json:"percent"`
+	Percentile float64 `json:"percentile"` // -1, если норм нет
+	Band       string  `json:"band"`       // high | medium | low
+	Summary    string  `json:"summary"`
+}
 
 type Assessment struct {
 	ID         string             `json:"id"`

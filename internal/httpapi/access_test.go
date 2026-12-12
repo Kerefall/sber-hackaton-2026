@@ -41,7 +41,7 @@ var policy = map[string][]domain.UserRole{
 // personalData — маршруты с персональными данными студентов: только куратор и админ, что бы ни
 // поменялось в обёртках. Независимая от server.go проверка политики.
 var personalData = []string{
-	"/api/v1/admin/students", "/api/v1/admin/risks", "/api/v1/admin/notes", "/api/v1/admin/tasks",
+	"/api/v1/admin/students", "/api/v1/admin/risks", "/api/v1/admin/ability-tests", "/api/v1/admin/notes", "/api/v1/admin/tasks",
 	"/api/v1/admin/broadcasts", "/api/v1/admin/reports", "/api/v1/admin/safety-flags", "/api/v1/admin/users",
 	"/api/v1/admin/analytics/overview", "/api/v1/admin/analytics/funnel", "/api/v1/admin/analytics/cohorts",
 	"/api/v1/admin/analytics/outcomes", "/api/v1/admin/analytics/applications", "/api/v1/admin/analytics/llm-usage",

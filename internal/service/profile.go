@@ -322,5 +322,10 @@ func (s *Service) studentContext(ctx context.Context, userID string) (*matching.
 	if p.Ratings, err = s.store.RatingPrefs(ctx, userID); err != nil {
 		return nil, nil, nil, nil, err
 	}
-	return cat, p, matching.SkillMap(p, as, cat), as, nil
+	skills := matching.SkillMap(p, as, cat)
+	// легаси-данные платформы: результаты тестов способностей сокращают число вопросов в диалоге
+	if p.Abilities = s.abilityScores(ctx, userID); len(p.Abilities) > 0 {
+		as = append(abilityAssessments(p.Abilities), as...)
+	}
+	return cat, p, skills, as, nil
 }

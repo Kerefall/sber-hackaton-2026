@@ -108,7 +108,7 @@ func profileBlock(cat *matching.Catalog, p *domain.StudentProfile, skills map[st
 		line("Навыки (профиль + тесты)", strings.Join(parts, ", "))
 	}
 	for i, a := range assessments {
-		if i == 2 {
+		if i == 4 {
 			break
 		}
 		line("Тест «"+a.Kind+"» ("+a.Source+")", a.Summary)

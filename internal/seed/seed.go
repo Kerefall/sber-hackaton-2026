@@ -122,6 +122,9 @@ func Run(ctx context.Context, store *storage.Store, svc *service.Service, log *s
 			if err := seedStudent(ctx, svc, created.ID); err != nil {
 				return err
 			}
+			if err := seedAbility(ctx, svc, created.ID); err != nil {
+				return err
+			}
 		}
 	}
 	log.Info("seed: demo users created", "emails", seeded)
@@ -148,6 +151,19 @@ func seedStudent(ctx context.Context, svc *service.Service, userID string) error
 			"Коммуникация": 72, "Командная работа": 80, "Критическое мышление": 64, "Креативность": 58,
 			"Эмпатия": 85, "Лидерство": 40, "Тайм-менеджмент": 45, "Стрессоустойчивость": 55, "Внимательность": 70,
 		},
+	})
+	return err
+}
+
+// seedAbility — демо-студент связан с PersonId платформы и прошёл обе секции теста способностей
+// (выдуманные баллы демо-учётки, не из выгрузки партнёра).
+func seedAbility(ctx context.Context, svc *service.Service, userID string) error {
+	if err := svc.LinkPersonID(ctx, userID, "demo-student-1"); err != nil {
+		return err
+	}
+	_, err := svc.ImportAbilityResults(ctx, []service.AbilityResultInput{
+		{PersonID: "demo-student-1", Test: "logic", Attempt: 1, Score: 7, MaxScore: 10, CompletedAt: "2026-11-20"},
+		{PersonID: "demo-student-1", Test: "numeric", Attempt: 1, Score: 9, MaxScore: 12, CompletedAt: "2026-11-20"},
 	})
 	return err
 }
