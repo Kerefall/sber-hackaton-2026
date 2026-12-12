@@ -230,6 +230,19 @@ type SessionState struct {
 	QuizDone bool       `json:"quiz_done,omitempty"`
 	// Interview — идущее в чате тренировочное собеседование (nil — нет).
 	Interview *InterviewChatState `json:"interview,omitempty"`
+	// Clarify — противоречия с прежними ответами, найденные в последней реплике (ассистент их уточняет).
+	Clarify []Contradiction `json:"clarify,omitempty"`
+	// PendingTopic — вопрос ассистента, на который студент ещё не ответил; Returned — темы, к которым
+	// ассистент уже возвращался (возвращается один раз, без навязчивости).
+	PendingTopic string   `json:"pending_topic,omitempty"`
+	Returned     []string `json:"returned,omitempty"`
+}
+
+// Contradiction — расхождение новой реплики с тем, что студент говорил раньше.
+type Contradiction struct {
+	Topic  string `json:"topic"`
+	Before string `json:"before"`
+	Now    string `json:"now"`
 }
 
 // InterviewChatState — собеседование тренажёра, которое идёт прямо в беседе.

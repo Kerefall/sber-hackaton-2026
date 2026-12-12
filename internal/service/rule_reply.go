@@ -82,6 +82,11 @@ func (s *Service) ruleReply(cat *matching.Catalog, p *domain.StudentProfile, cs 
 			return b.String(), "role:" + top.RoleID
 		}
 	}
+	// студент ушёл от прошлого вопроса — после отражения один раз к нему возвращаемся
+	if t := pendingTopic(cs.State, p); t != "" && !contains(cs.State.Returned, t) {
+		b.WriteString("Вернусь к тому, о чём спрашивал: " + lowerFirstRune(focusQuestions[t]))
+		return b.String(), t
+	}
 	for _, m := range missing {
 		q, ok := focusQuestions[m]
 		if !ok || asked(m) {

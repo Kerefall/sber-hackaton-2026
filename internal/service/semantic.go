@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -280,8 +281,11 @@ func retrievedBlock(rs []semantic.Result) string {
 
 // catalogAnswer — ответ без LLM на прямой вопрос о курсах, мероприятиях или стажировках.
 // requestedKind — о каком виде элементов каталога прямо спрашивает студент.
+// reStudyYear — «на 2 курсе», «третьего курса»: это год обучения, а не просьба подобрать курсы.
+var reStudyYear = regexp.MustCompile(`(\d\s*-?(й|ом|м|го)?|перв\S*|втор\S*|трет\S*|четв[её]рт\S*|пят\S*|шест\S*|выпускн\S*|старш\S*|младш\S*)\s+курс\S*|курсе`)
+
 func requestedKind(text string) string {
-	t := strings.ToLower(text)
+	t := reStudyYear.ReplaceAllString(strings.ToLower(text), " ")
 	switch {
 	case containsAny(t, []string{"курс", "поучиться", "где учиться", "чему учиться", "обучени"}):
 		return semantic.KindCourse

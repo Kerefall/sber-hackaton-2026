@@ -66,23 +66,25 @@ var (
 
 // Extraction — факты, извлечённые из реплики студента.
 type Extraction struct {
-	Interests      []string            `json:"interests"`
-	Values         []string            `json:"values"`
-	Constraints    []string            `json:"constraints"`
-	Skills         []domain.SkillLevel `json:"skills"`
-	Experience     []string            `json:"experience"`
-	Goals          string              `json:"goals"`
-	LikedRoles     []string            `json:"liked_roles"`
-	DislikedRoles  []string            `json:"disliked_roles"`
-	CourseYear     int                 `json:"course_year"`
-	Specialty      string              `json:"specialty"`
-	WeeklyHours    int                 `json:"weekly_hours"`
-	PreferFormat   string              `json:"prefer_format"`
-	Mood           string              `json:"mood"`
-	Safety         string              `json:"safety"` // none | distress | crisis
-	ReadyForPlans  bool                `json:"ready_for_plans"`
-	NextFocus      string              `json:"next_focus"`
-	SessionSummary string              `json:"session_summary"`
+	Interests     []string            `json:"interests"`
+	Values        []string            `json:"values"`
+	Constraints   []string            `json:"constraints"`
+	Skills        []domain.SkillLevel `json:"skills"`
+	Experience    []string            `json:"experience"`
+	Goals         string              `json:"goals"`
+	LikedRoles    []string            `json:"liked_roles"`
+	DislikedRoles []string            `json:"disliked_roles"`
+	// DislikedInterests — интересы, о которых сказано отрицательно («программировать не нравится»).
+	DislikedInterests []string `json:"disliked_interests"`
+	CourseYear        int      `json:"course_year"`
+	Specialty         string   `json:"specialty"`
+	WeeklyHours       int      `json:"weekly_hours"`
+	PreferFormat      string   `json:"prefer_format"`
+	Mood              string   `json:"mood"`
+	Safety            string   `json:"safety"` // none | distress | crisis
+	ReadyForPlans     bool     `json:"ready_for_plans"`
+	NextFocus         string   `json:"next_focus"`
+	SessionSummary    string   `json:"session_summary"`
 }
 
 func containsAny(text string, keys []string) bool {
@@ -146,6 +148,11 @@ func HeuristicExtract(cat *matching.Catalog, text string) Extraction {
 					add(&ex.DislikedRoles, r.ID)
 				}
 			}
+			for tag, keys := range interestKeywords {
+				if containsAny(clause, keys) {
+					add(&ex.DislikedInterests, tag)
+				}
+			}
 			continue
 		}
 		for tag, keys := range interestKeywords {
@@ -181,6 +188,7 @@ func HeuristicExtract(cat *matching.Catalog, text string) Extraction {
 	for i, v := range ex.Values {
 		ex.Values[i] = strings.TrimPrefix(v, "v:")
 	}
+	ex.Specialty = extractSpecialty(t)
 	if m := reCourseYear.FindStringSubmatch(t); m != nil {
 		ex.CourseYear, _ = strconv.Atoi(m[1])
 	}
@@ -304,6 +312,12 @@ func MergeExtraction(p *domain.StudentProfile, ex Extraction) (changed []string)
 			}
 		}
 	}
+	for _, it := range ex.DislikedInterests {
+		if contains(p.Interests, it) && !contains(ex.Interests, it) {
+			p.Interests = remove(p.Interests, it)
+			changed = append(changed, "интерес снят: "+it)
+		}
+	}
 	addAll(&p.Interests, ex.Interests, "интерес")
 	addAll(&p.Values, ex.Values, "ценность")
 	addAll(&p.Constraints, ex.Constraints, "ограничение")
@@ -314,7 +328,10 @@ func MergeExtraction(p *domain.StudentProfile, ex Extraction) (changed []string)
 			if p.Skills[i].Skill == s.Skill {
 				found = true
 				// подтверждённый задачами или тестом уровень словами из диалога не меняется
-				if s.Level > p.Skills[i].Level && p.Skills[i].Source != "assessment" && p.Skills[i].Source != VerifiedSource {
+				protected := p.Skills[i].Source == "assessment" || p.Skills[i].Source == VerifiedSource
+				// последнее сказанное важнее: «знаю немного» после «знаю хорошо» понижает уровень из диалога
+				lower := s.Level <= p.Skills[i].Level-2 && p.Skills[i].Source == "dialog"
+				if !protected && (s.Level > p.Skills[i].Level || lower) {
 					p.Skills[i].Level = s.Level
 				}
 			}
@@ -345,7 +362,7 @@ func MergeExtraction(p *domain.StudentProfile, ex Extraction) (changed []string)
 		p.Goals = ex.Goals
 		changed = append(changed, "цель")
 	}
-	if ex.CourseYear > 0 && ex.CourseYear <= 6 && p.CourseYear == 0 {
+	if ex.CourseYear > 0 && ex.CourseYear <= 6 && ex.CourseYear != p.CourseYear {
 		p.CourseYear = ex.CourseYear
 		changed = append(changed, "курс")
 	}

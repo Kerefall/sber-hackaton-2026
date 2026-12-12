@@ -159,6 +159,10 @@ type TurnResult struct {
 	SkillChecks      []SkillCheckInfo         `json:"skill_checks,omitempty"` // предложение подтвердить навык задачами
 	Outcome          *OutcomeHint             `json:"outcome,omitempty"`      // студент рассказал о стажировке, оффере, работе
 	Interview        *InterviewChatView       `json:"interview,omitempty"`    // тренировочное собеседование в чате
+	// Clarifications — противоречия с прежними ответами, которые ассистент уточняет в этом ходе.
+	Clarifications []domain.Contradiction `json:"clarifications,omitempty"`
+	// ReturnedTo — незакрытая тема, к которой ассистент вернулся в этом ходе.
+	ReturnedTo string `json:"returned_to,omitempty"`
 }
 
 // SendMessage обрабатывает реплику студента: ответ ассистента (потоково) + параллельное
@@ -245,8 +249,15 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 		// «сравни X и Y» — ещё не интерес к X и Y: в понравившиеся роли не записываем
 		heur.LikedRoles = nil
 	}
+	// противоречия ищутся по профилю до реплики; в профиль идёт последнее сказанное, а ассистент уточняет
+	contra := detectContradictions(cat, p, heur)
+	cs.State.Clarify = contra
+	if len(contra) > 0 {
+		metrics.ChatTurns.Inc("contradiction", "rules")
+	}
 	draft := cloneProfile(p)
 	MergeExtraction(draft, heur)
+	returnTo := pendingTopic(cs.State, draft)
 	ComputeCompleteness(draft, hasSoftTest(assessments))
 	// Семантика: близость рассказанного к ролям и элементы каталога по смыслу реплики (RAG).
 	// Считается параллельно; при недоступности эмбеддингов диалог работает без неё.
@@ -326,6 +337,10 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 	}
 
 	fallback, askedKey := s.ruleReply(cat, draft, cs, ranked, heur, text)
+	if q := clarifyQuestion(contra); q != "" && cs.Mode != domain.ModeRoleplay && safety == "none" {
+		fallback, askedKey = q, "clarify"
+		returnTo = "" // сначала противоречие, к теме вернёмся позже
+	}
 	if cs.Mode != domain.ModeRoleplay && safety == "none" {
 		if ans := catalogAnswer(text, retrieved); ans != "" {
 			fallback, askedKey = ans, ""
@@ -353,6 +368,19 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 		} else if rejected = detectRejection(text); rejected {
 			fallback, askedKey = rejectionReply, ""
 		}
+	}
+	// студент ушёл от заданного вопроса — ответив ему, один раз возвращаемся к теме
+	if returnTo != "" && safety == "none" && cs.Mode == domain.ModeExplore && outcome == nil && !rejected {
+		switch {
+		case askedKey == returnTo: // правила уже вернулись к теме
+		case askedKey == "" || !strings.HasSuffix(strings.TrimSpace(fallback), "?"):
+			fallback = strings.TrimSpace(fallback) + "\n\nВернусь к тому, о чём спрашивал: " + lowerFirstRune(focusQuestions[returnTo])
+			askedKey = returnTo
+		default:
+			returnTo = "" // в ответе уже есть другой вопрос — два вопроса подряд не задаём
+		}
+	} else {
+		returnTo = ""
 	}
 	var reply string
 	var arm *ExperimentArm
@@ -415,6 +443,10 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 		// ответ правилами: запоминаем заданный вопрос, чтобы не повторять его
 		cs.State.OpenQuestions = append(cs.State.OpenQuestions, askedKey)
 	}
+	if returnTo != "" {
+		cs.State.Returned = append(cs.State.Returned, returnTo)
+	}
+	asked, focusBefore := askedKey, cs.State.NextFocus
 	turnKind, replyBy := "dialog", "llm"
 	switch {
 	case vac != nil:
@@ -464,6 +496,7 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 	fresh.Ratings = p.Ratings
 	p = fresh
 	s.advanceState(ctx, cs, p, ex, text)
+	cs.State.PendingTopic = nextPending(asked, focusBefore, reply, reply != fallback)
 	if err := s.store.UpdateSession(ctx, cs); err != nil {
 		return nil, err
 	}
@@ -472,7 +505,7 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 		UserMessage: userMsg, AssistantMessage: asstMsg, ProfileChanges: changes, Completeness: p.Completeness,
 		State: cs.State, Suggestions: s.suggestions(cat, cs, finalRanked, hasSoftTest(assessments)), Safety: ex.Safety,
 		CatalogHits: toCatalogHits(retrieved), Comparison: cmp, Vacancy: vac, ResumeImport: rimp, SkillChecks: checks,
-		Outcome: outcome,
+		Outcome: outcome, Clarifications: contra, ReturnedTo: returnTo,
 	}
 	if checkOffered && ex.Safety == "none" {
 		res.Suggestions = []string{"Какие роли мне подходят?", "Собери мне траектории"}
@@ -616,6 +649,10 @@ func (s *Service) buildChatRequest(cat *matching.Catalog, p *domain.StudentProfi
 			dyn.WriteString("\n" + rb)
 		}
 		dyn.WriteString("\n" + stageGuidance(cs.State) + "\n")
+		dyn.WriteString(contradictionBlock(cs.State.Clarify))
+		if t := pendingTopic(cs.State, p); t != "" && len(cs.State.Clarify) == 0 {
+			dyn.WriteString(returnBlock(t))
+		}
 		if cs.State.NextFocus != "" {
 			dyn.WriteString("Что стоит мягко узнать дальше: " + cs.State.NextFocus + "\n")
 		}
@@ -764,23 +801,24 @@ func extractionSchema(skillIDs, roleIDs []string) map[string]any {
 		"source": map[string]any{"type": "string"},
 	})
 	return obj(map[string]any{
-		"interests":       strArr(),
-		"values":          strArr(),
-		"constraints":     strArr(),
-		"skills":          map[string]any{"type": "array", "items": skillItem},
-		"experience":      strArr(),
-		"goals":           map[string]any{"type": "string"},
-		"liked_roles":     enumArr(roleIDs),
-		"disliked_roles":  enumArr(roleIDs),
-		"course_year":     map[string]any{"type": "integer"},
-		"specialty":       map[string]any{"type": "string"},
-		"weekly_hours":    map[string]any{"type": "integer"},
-		"prefer_format":   map[string]any{"type": "string", "enum": []string{"online", "offline", "any"}},
-		"mood":            map[string]any{"type": "string", "enum": []string{"engaged", "neutral", "uncertain", "distressed"}},
-		"safety":          map[string]any{"type": "string", "enum": []string{"none", "distress", "crisis"}},
-		"ready_for_plans": map[string]any{"type": "boolean"},
-		"next_focus":      map[string]any{"type": "string"},
-		"session_summary": map[string]any{"type": "string"},
+		"interests":          strArr(),
+		"values":             strArr(),
+		"constraints":        strArr(),
+		"skills":             map[string]any{"type": "array", "items": skillItem},
+		"experience":         strArr(),
+		"goals":              map[string]any{"type": "string"},
+		"liked_roles":        enumArr(roleIDs),
+		"disliked_roles":     enumArr(roleIDs),
+		"disliked_interests": strArr(),
+		"course_year":        map[string]any{"type": "integer"},
+		"specialty":          map[string]any{"type": "string"},
+		"weekly_hours":       map[string]any{"type": "integer"},
+		"prefer_format":      map[string]any{"type": "string", "enum": []string{"online", "offline", "any"}},
+		"mood":               map[string]any{"type": "string", "enum": []string{"engaged", "neutral", "uncertain", "distressed"}},
+		"safety":             map[string]any{"type": "string", "enum": []string{"none", "distress", "crisis"}},
+		"ready_for_plans":    map[string]any{"type": "boolean"},
+		"next_focus":         map[string]any{"type": "string"},
+		"session_summary":    map[string]any{"type": "string"},
 	})
 }
 

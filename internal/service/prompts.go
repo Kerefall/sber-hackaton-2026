@@ -113,6 +113,10 @@ func profileBlock(cat *matching.Catalog, p *domain.StudentProfile, skills map[st
 		}
 		line("Тест «"+a.Kind+"» ("+a.Source+")", a.Summary)
 	}
+	if len(p.Abilities) > 0 {
+		// данные платформы сокращают диалог: о том, что уже измерено, не спрашиваем
+		line("Уже известно из тестов платформы", "не расспрашивай студента о логике и работе с числами, опирайся на результаты выше")
+	}
 	var liked, disliked []string
 	for _, id := range p.LikedRoles {
 		if r := cat.Role(id); r != nil {
