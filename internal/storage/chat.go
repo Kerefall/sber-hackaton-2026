@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -97,16 +98,16 @@ func (s *Store) ListMessages(ctx context.Context, sessionID string, limit int) (
 // ---------- Траектории ----------
 
 const trajCols = `t.id, t.user_id, t.session_id, t.role_id, coalesce(r.title,''), t.kind, t.title, t.summary, t.rationale,
-	t.match_score, t.breakdown, t.gaps, t.status, t.source, t.created_at, t.updated_at`
+	t.match_score, t.breakdown, t.gaps, t.status, t.source, t.created_at, t.updated_at, t.started_at, t.replaced_by`
 
 func scanTrajectory(row interface{ Scan(...any) error }) (*domain.Trajectory, error) {
 	var t domain.Trajectory
-	var sid, rid *string
+	var sid, rid, repl *string
 	if err := row.Scan(&t.ID, &t.UserID, &sid, &rid, &t.RoleTitle, &t.Kind, &t.Title, &t.Summary, &t.Rationale,
-		&t.MatchScore, &t.Breakdown, &t.Gaps, &t.Status, &t.Source, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		&t.MatchScore, &t.Breakdown, &t.Gaps, &t.Status, &t.Source, &t.CreatedAt, &t.UpdatedAt, &t.StartedAt, &repl); err != nil {
 		return nil, mapErr(err)
 	}
-	t.SessionID, t.RoleID = deref(sid), deref(rid)
+	t.SessionID, t.RoleID, t.ReplacedBy = deref(sid), deref(rid), deref(repl)
 	return &t, nil
 }
 
@@ -132,9 +133,9 @@ func (s *Store) ReplaceProposed(ctx context.Context, userID string, plans []doma
 
 func insertTrajectory(ctx context.Context, tx pgx.Tx, t *domain.Trajectory) error {
 	err := tx.QueryRow(ctx, `INSERT INTO trajectories(user_id, session_id, role_id, kind, title, summary, rationale, match_score,
-			breakdown, gaps, status, source) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id, created_at, updated_at`,
+			breakdown, gaps, status, source, started_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id, created_at, updated_at`,
 		t.UserID, nullable(t.SessionID), nullable(t.RoleID), t.Kind, t.Title, t.Summary, t.Rationale, t.MatchScore,
-		t.Breakdown, nz(t.Gaps), t.Status, t.Source).Scan(&t.ID, &t.CreatedAt, &t.UpdatedAt)
+		t.Breakdown, nz(t.Gaps), t.Status, t.Source, t.StartedAt).Scan(&t.ID, &t.CreatedAt, &t.UpdatedAt)
 	if err != nil {
 		return mapErr(err)
 	}
@@ -145,8 +146,8 @@ func insertTrajectory(ctx context.Context, tx pgx.Tx, t *domain.Trajectory) erro
 			st.Status = "todo"
 		}
 		err := tx.QueryRow(ctx, `INSERT INTO trajectory_steps(trajectory_id, ord, kind, ref_id, title, description, skills,
-				week_from, week_to, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
-			t.ID, st.Order, st.Kind, nullable(st.RefID), st.Title, st.Description, nz(st.Skills), st.WeekFrom, st.WeekTo, st.Status).Scan(&st.ID)
+				week_from, week_to, status, completed_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+			t.ID, st.Order, st.Kind, nullable(st.RefID), st.Title, st.Description, nz(st.Skills), st.WeekFrom, st.WeekTo, st.Status, st.CompletedAt).Scan(&st.ID)
 		if err != nil {
 			return mapErr(err)
 		}
@@ -211,8 +212,29 @@ func (s *Store) listSteps(ctx context.Context, trajID string) ([]domain.Trajecto
 	return out, rows.Err()
 }
 
+// ReplaceTrajectory атомарно сохраняет перестроенную версию и архивирует старую со ссылкой на новую.
+func (s *Store) ReplaceTrajectory(ctx context.Context, oldID string, t *domain.Trajectory) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// блокируем старую версию: две одновременные перестройки не создадут две «новые»
+		var status string
+		if err := tx.QueryRow(ctx, `SELECT status FROM trajectories WHERE id=$1 FOR UPDATE`, oldID).Scan(&status); err != nil {
+			return mapErr(err)
+		}
+		if status == "archived" {
+			return fmt.Errorf("%w: траектория уже в архиве — перестрой актуальную версию", domain.ErrConflict)
+		}
+		if err := insertTrajectory(ctx, tx, t); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE trajectories SET status='archived', replaced_by=$2, updated_at=now() WHERE id=$1`, oldID, t.ID)
+		return mapErr(err)
+	})
+}
+
 func (s *Store) UpdateTrajectoryStatus(ctx context.Context, id, status string) error {
-	tag, err := s.pool.Exec(ctx, `UPDATE trajectories SET status=$2, updated_at=now() WHERE id=$1`, id, status)
+	// started_at фиксируется при первом принятии: от него считается темп
+	tag, err := s.pool.Exec(ctx, `UPDATE trajectories SET status=$2, updated_at=now(),
+		started_at = CASE WHEN $2='active' THEN coalesce(started_at, now()) ELSE started_at END WHERE id=$1`, id, status)
 	if err != nil {
 		return mapErr(err)
 	}

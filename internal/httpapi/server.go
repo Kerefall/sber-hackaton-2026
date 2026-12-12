@@ -100,6 +100,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/trajectories", auth(s.listTrajectories))
 	mux.Handle("GET /api/v1/trajectories/{id}", auth(s.getTrajectory))
 	mux.Handle("PATCH /api/v1/trajectories/{id}", auth(s.patchTrajectory))
+	mux.Handle("POST /api/v1/trajectories/{id}/rebuild", auth(s.rebuildTrajectory))
 	mux.Handle("GET /api/v1/trajectories/{id}/export.md", auth(s.exportMD))
 	mux.Handle("GET /api/v1/trajectories/{id}/export.ics", auth(s.exportICS))
 	mux.Handle("PATCH /api/v1/steps/{id}", auth(s.patchStep))
@@ -334,7 +335,7 @@ func decode(r *http.Request, v any) error {
 	r.Body = http.MaxBytesReader(nil, r.Body, 5<<20)
 	dec := json.NewDecoder(r.Body)
 	if err := dec.Decode(v); err != nil {
-		return fmt.Errorf("%w: некорректный JSON: %s", domain.ErrValidation, err.Error())
+		return fmt.Errorf("%w: некорректный JSON: %w", domain.ErrValidation, err)
 	}
 	return nil
 }

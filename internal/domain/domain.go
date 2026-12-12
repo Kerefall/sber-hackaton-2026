@@ -278,8 +278,22 @@ type Trajectory struct {
 	Source     string             `json:"source"` // llm | rules
 	Steps      []TrajectoryStep   `json:"steps"`
 	Progress   float64            `json:"progress"`
+	StartedAt  *time.Time         `json:"started_at,omitempty"`  // когда траекторию приняли (status=active)
+	ReplacedBy string             `json:"replaced_by,omitempty"` // новая версия после перестройки
+	Pace       *Pace              `json:"pace,omitempty"`        // темп прохождения (вычисляется)
 	CreatedAt  time.Time          `json:"created_at"`
 	UpdatedAt  time.Time          `json:"updated_at"`
+}
+
+// Pace — насколько студент успевает по плану принятой траектории.
+type Pace struct {
+	Status      string `json:"status"`       // on_track | behind | ahead | finished | not_started
+	CurrentWeek int    `json:"current_week"` // неделя с момента старта (с 1)
+	PlannedWeek int    `json:"planned_week"` // неделя, на которой стоит первый незавершённый шаг
+	WeeksBehind int    `json:"weeks_behind"` // > 0 — отставание
+	Overdue     int    `json:"overdue"`      // шаги, срок которых прошёл, а они не сделаны
+	WeeksLeft   int    `json:"weeks_left"`   // сколько недель плана осталось
+	Hint        string `json:"hint"`
 }
 
 type StepKind string

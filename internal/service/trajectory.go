@@ -328,6 +328,7 @@ func (s *Service) enrich(cat *matching.Catalog, t *domain.Trajectory) {
 	if len(t.Steps) > 0 {
 		t.Progress = float64(int(float64(done)/float64(len(t.Steps))*100)) / 100
 	}
+	t.Pace = computePace(t, time.Now())
 }
 
 // ---------- Управление траекториями ----------
