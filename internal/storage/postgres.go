@@ -162,6 +162,8 @@ func conflictMessage(constraint string) string {
 	switch {
 	case strings.Contains(constraint, "email"):
 		return "пользователь с таким email уже существует"
+	case strings.Contains(constraint, "applications_user_vacancy"):
+		return "отклик на эту вакансию уже есть в трекере"
 	case strings.Contains(constraint, "external"):
 		return "запись с таким внешним идентификатором уже существует"
 	default:

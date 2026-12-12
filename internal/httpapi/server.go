@@ -125,6 +125,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/explain/{kind}/{id}", auth(s.explain))
 	mux.Handle("POST /api/v1/outcomes", auth(s.addOutcome))
 	mux.Handle("DELETE /api/v1/outcomes/{id}", auth(s.deleteOutcome))
+	mux.Handle("GET /api/v1/applications", auth(s.listApplications))
+	mux.Handle("POST /api/v1/applications", auth(s.addApplication))
+	mux.Handle("PATCH /api/v1/applications/{id}", auth(s.updateApplication))
+	mux.Handle("DELETE /api/v1/applications/{id}", auth(s.deleteApplication))
 
 	// --- диалог ---
 	mux.Handle("POST /api/v1/sessions", auth(s.createSession))
@@ -175,6 +179,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/admin/analytics/ratings", staff(s.analyticsRatings))
 	mux.Handle("GET /api/v1/admin/analytics/outcomes", staff(s.analyticsOutcomes))
 	mux.Handle("GET /api/v1/admin/analytics/cohorts", staff(s.analyticsCohorts))
+	mux.Handle("GET /api/v1/admin/analytics/applications", staff(s.analyticsApplications))
 	mux.Handle("GET /api/v1/admin/analytics/llm-usage", staff(s.analyticsLLM))
 	mux.Handle("GET /api/v1/admin/safety-flags", staff(s.safetyFlags))
 	mux.Handle("POST /api/v1/admin/safety-flags/{id}/resolve", staff(s.resolveFlag))

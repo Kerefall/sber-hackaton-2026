@@ -922,6 +922,65 @@ paths:
       tags: [admin]
       description: 'Какие траектории приводят к результату: по видам итогов и по ролям (приняли план, получили стажировку/оффер/работу, в той же роли, медиана дней до итога, сколько шагов успели сделать).'
       responses: { '200': { description: Аналитика } }
+  /api/v1/applications:
+    get:
+      tags: [outcomes]
+      description: 'Трекер откликов: все отклики студента (сначала требующие действия), подсказка по каждому (следующий шаг, «пора уточнить статус» после 10 дней без ответа, закрытая вакансия), счётчики по статусам, доля отправленных откликов с ответом и сводка.'
+      responses: { '200': { description: 'applications, by_status, active, response_rate, summary' } }
+    post:
+      tags: [outcomes]
+      description: 'Добавить отклик: вакансия платформы (компания, должность, роль и ссылка подставятся) или компания с должностью. Переход в interview, offer, accepted сам записывает итоги (interview → собеседование, offer → оффер, accepted → оффер и стажировка или работа). Не больше одного отклика на вакансию платформы и 300 откликов на студента.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                vacancy_id: { type: string }
+                role_id: { type: string }
+                company: { type: string, maxLength: 200 }
+                title: { type: string, maxLength: 200 }
+                url: { type: string, description: 'Только http(s), до 500 символов' }
+                kind: { type: string, enum: [internship, job], description: 'По умолчанию — по уровню вакансии или названию' }
+                status: { type: string, enum: [saved, applied, interview, offer, accepted, rejected, withdrawn], default: applied }
+                applied_on: { type: string, format: date }
+                next_step: { type: string, maxLength: 200, description: 'Например «тестовое задание»' }
+                next_step_at: { type: string, description: 'RFC 3339 или ГГГГ-ММ-ДД (10:00 МСК); за сутки придёт напоминание application_step' }
+                note: { type: string, maxLength: 2000 }
+      responses:
+        '201': { description: 'application, outcomes_added, message, interview_role_id (для кнопки тренажёра)' }
+        '400': { description: Ошибка в данных }
+        '404': { description: Вакансия или роль не найдены }
+        '409': { description: 'Отклик на эту вакансию уже есть или достигнут лимит' }
+  /api/v1/applications/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+    patch:
+      tags: [outcomes]
+      description: 'Изменить отклик: статус (история сохраняется), компания, должность, ссылка, следующий шаг, заметка. Пустой next_step_at снимает напоминание; закрытый отклик (accepted, rejected, withdrawn) напоминаний не получает. Итоги из одного отклика не дублируются.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status: { type: string, enum: [saved, applied, interview, offer, accepted, rejected, withdrawn] }
+                company: { type: string }
+                title: { type: string }
+                url: { type: string }
+                next_step: { type: string }
+                next_step_at: { type: string }
+                note: { type: string }
+      responses:
+        '200': { description: 'application, outcomes_added, message, interview_role_id' }
+        '400': { description: Ошибка в данных }
+        '404': { description: Не найдено или чужой отклик }
+    delete: { tags: [outcomes], responses: { '204': { description: Удалено }, '404': { description: Не найдено } } }
+  /api/v1/admin/analytics/applications:
+    get:
+      tags: [admin]
+      description: 'Воронка откликов: сколько отправлено, дошло до собеседования и оффера (по истории статусов), принято, отказов, через вакансии платформы, медиана дней до ответа, доли interview_rate и offer_rate, топ-20 компаний.'
+      responses: { '200': { description: 'Аналитика откликов' }, '403': { description: Только администратор или куратор } }
   /api/v1/explain/{kind}/{id}:
     parameters:
       - { name: kind, in: path, required: true, schema: { type: string, enum: [role, course, event, vacancy, step] } }

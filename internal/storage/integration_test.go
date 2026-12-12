@@ -1265,3 +1265,93 @@ func TestIntegrationCohorts(t *testing.T) {
 		}
 	}
 }
+
+func TestIntegrationApplications(t *testing.T) {
+	s, ctx := needDB(t)
+	u1, u2 := newUser(t, s, ctx), newUser(t, s, ctx)
+	var vacID string
+	if err := s.pool.QueryRow(ctx, `SELECT id FROM vacancies LIMIT 1`).Scan(&vacID); err != nil {
+		if err := s.pool.QueryRow(ctx, `INSERT INTO vacancies(title, company, level, description, skills, city, format)
+			VALUES ('Стажёр', 'Тест', 'internship', '', '[]', '', 'online') RETURNING id`).Scan(&vacID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := &Application{UserID: u1, VacancyID: vacID, Company: "Альфа", Title: "Стажёр", Kind: "internship", Status: "applied",
+		History: []StatusChange{{Status: "applied", At: time.Now()}}}
+	if err := s.AddApplication(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if a.ID == "" || len(a.History) != 1 || a.OutcomeKinds == nil {
+		t.Fatalf("отклик не сохранён: %+v", a)
+	}
+	dup := &Application{UserID: u1, VacancyID: vacID, Company: "Альфа", Kind: "job", Status: "saved"}
+	if err := s.AddApplication(ctx, dup); err == nil || !strings.Contains(err.Error(), "уже есть в трекере") {
+		t.Fatalf("второй отклик на ту же вакансию: %v", err)
+	}
+	if _, err := s.UpdateApplication(ctx, u2, a.ID, func(*Application) error { return nil }); err != domain.ErrNotFound {
+		t.Fatalf("чужой отклик менять нельзя: %v", err)
+	}
+	if err := s.DeleteApplication(ctx, u2, a.ID); err != domain.ErrNotFound {
+		t.Fatalf("чужой отклик удалять нельзя: %v", err)
+	}
+
+	// смена статуса двигает status_changed_at, правка заметки — нет
+	before := a.StatusChangedAt
+	got, err := s.UpdateApplication(ctx, u1, a.ID, func(x *Application) error { x.Note = "написал рекрутеру"; return nil })
+	if err != nil || !got.StatusChangedAt.Equal(before) || got.Note != "написал рекрутеру" {
+		t.Fatalf("заметка: %+v %v", got, err)
+	}
+	got, err = s.UpdateApplication(ctx, u1, a.ID, func(x *Application) error {
+		x.Status = "interview"
+		x.History = append(x.History, StatusChange{Status: "interview", At: time.Now()})
+		x.OutcomeKinds = []string{"interview"}
+		return nil
+	})
+	if err != nil || !got.StatusChangedAt.After(before) || len(got.History) != 2 || len(got.OutcomeKinds) != 1 {
+		t.Fatalf("статус: %+v %v", got, err)
+	}
+
+	// напоминания: шаг в ближайшие сутки и давний отклик без ответа
+	soon := time.Now().Add(3 * time.Hour)
+	if _, err := s.UpdateApplication(ctx, u1, a.ID, func(x *Application) error { x.NextStepAt = &soon; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	due, err := s.ApplicationsWithStepBetween(ctx, time.Now(), time.Now().Add(24*time.Hour))
+	if err != nil || !hasApplication(due, a.ID) {
+		t.Fatalf("шаг в ближайшие сутки: %v %v", due, err)
+	}
+	old := &Application{UserID: u2, Company: "Бета", Title: "Аналитик", Kind: "job", Status: "applied"}
+	if err := s.AddApplication(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE applications SET status_changed_at = now() - interval '12 days' WHERE id = $1`, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := s.ApplicationsWaiting(ctx, time.Now().Add(-10*24*time.Hour))
+	if err != nil || !hasApplication(waiting, old.ID) || hasApplication(waiting, a.ID) {
+		t.Fatalf("ожидающие ответа: %v %v", waiting, err)
+	}
+
+	st, companies, err := s.ApplicationStats(ctx)
+	if err != nil || st.Applications < 2 || st.Interview < 1 || st.ViaPlatform < 1 || len(companies) == 0 {
+		t.Fatalf("аналитика: %+v %v %v", st, companies, err)
+	}
+	data, err := s.ExportUserData(ctx, u1)
+	if err != nil || !strings.Contains(string(data["applications"]), "написал рекрутеру") {
+		t.Fatalf("выгрузка: %s %v", data["applications"], err)
+	}
+	for _, x := range []struct{ u, id string }{{u1, a.ID}, {u2, old.ID}} {
+		if err := s.DeleteApplication(ctx, x.u, x.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func hasApplication(xs []Application, id string) bool {
+	for _, x := range xs {
+		if x.ID == id {
+			return true
+		}
+	}
+	return false
+}

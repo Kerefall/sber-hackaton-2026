@@ -55,6 +55,14 @@ func mskToday(now time.Time) time.Time {
 const maxOutcomesPerUser = 100
 
 func (s *Service) AddOutcome(ctx context.Context, userID string, in OutcomeInput) (*OutcomeResult, error) {
+	if !s.allowWrite(ctx, userID) {
+		return nil, domain.ErrRateLimited
+	}
+	return s.recordOutcome(ctx, userID, in)
+}
+
+// recordOutcome — запись итога без лимита частоты (его уже проверил вызывающий: форма или трекер откликов).
+func (s *Service) recordOutcome(ctx context.Context, userID string, in OutcomeInput) (*OutcomeResult, error) {
 	kind, ok := outcomeKinds[strings.ToLower(strings.TrimSpace(in.Kind))]
 	if !ok {
 		return nil, fmt.Errorf("%w: kind — interview, internship, offer или job", domain.ErrValidation)
@@ -63,9 +71,6 @@ func (s *Service) AddOutcome(ctx context.Context, userID string, in OutcomeInput
 		Note: strings.TrimSpace(in.Note), RoleID: strings.TrimSpace(in.RoleID), TrajectoryID: strings.TrimSpace(in.TrajectoryID)}
 	if utf8.RuneCountInString(o.Company) > 200 || utf8.RuneCountInString(o.Title) > 200 {
 		return nil, fmt.Errorf("%w: компания и должность — до 200 символов", domain.ErrValidation)
-	}
-	if !s.allowWrite(ctx, userID) {
-		return nil, domain.ErrRateLimited
 	}
 	if utf8.RuneCountInString(o.Note) > 2000 {
 		return nil, fmt.Errorf("%w: комментарий — до 2000 символов", domain.ErrValidation)

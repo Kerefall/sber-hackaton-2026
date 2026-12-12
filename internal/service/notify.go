@@ -265,6 +265,7 @@ type NotifyStats struct {
 	Digests      int `json:"digests"`
 	NewVacancies int `json:"new_vacancies"`
 	StaleSteps   int `json:"stale_steps"`
+	Applications int `json:"applications"`
 }
 
 // RunNotifier периодически создаёт напоминания. Безопасен при нескольких экземплярах сервиса:
@@ -281,8 +282,8 @@ func (s *Service) RunNotifier(ctx context.Context, every time.Duration) {
 				return
 			}
 			s.log.Warn("notifier tick failed", "err", err)
-		} else if st.Reminders+st.Behind+st.Digests+st.NewVacancies > 0 {
-			s.log.Info("notifications created", "reminders", st.Reminders, "behind", st.Behind, "digests", st.Digests, "vacancies", st.NewVacancies)
+		} else if st.Reminders+st.Behind+st.Digests+st.NewVacancies+st.StaleSteps+st.Applications > 0 {
+			s.log.Info("notifications created", "reminders", st.Reminders, "behind", st.Behind, "digests", st.Digests, "vacancies", st.NewVacancies, "stale", st.StaleSteps, "applications", st.Applications)
 		}
 		select {
 		case <-ctx.Done():
@@ -369,6 +370,41 @@ func (s *Service) NotifyTick(ctx context.Context, now time.Time, forceDigest boo
 			return nil, err
 		}
 	}
+	// 1b. Отклики: напоминание о следующем шаге за сутки и предложение уточнить статус, если ответа нет
+	due, err := s.store.ApplicationsWithStepBetween(ctx, now, now.Add(24*time.Hour))
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range due { // трекер студент ведёт сам — напоминаем всем, а не только тем, у кого есть план
+		step := a.NextStep
+		if step == "" {
+			step = "следующий шаг по отклику"
+		}
+		if err := add(domain.Notification{
+			UserID: a.UserID, Kind: "application_step", RefKind: "application", RefID: a.ID,
+			DedupKey: fmt.Sprintf("app_step:%s:%d", a.ID, a.NextStepAt.Unix()),
+			Title:    "Скоро: " + step,
+			Body:     fmt.Sprintf("%s — %s. Если это собеседование, порепетируйте его в тренажёре.", applicationLabel(a), fmtWhen(*a.NextStepAt)),
+		}, &st.Applications); err != nil {
+			return nil, err
+		}
+	}
+	waiting, err := s.store.ApplicationsWaiting(ctx, now.Add(-followUpAfter))
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range waiting {
+		days := int(now.Sub(a.StatusChangedAt).Hours() / 24)
+		if err := add(domain.Notification{
+			UserID: a.UserID, Kind: "application_followup", RefKind: "application", RefID: a.ID,
+			DedupKey: fmt.Sprintf("app_follow:%s:%d", a.ID, a.StatusChangedAt.Unix()),
+			Title:    "Отклик без ответа: " + applicationLabel(a),
+			Body: fmt.Sprintf("Прошло %d %s. Напишите рекрутеру: коротко напомните о себе и спросите, на каком этапе отбор. "+
+				"Если ответили — обновите статус в трекере.", days, plural(days, "день", "дня", "дней")),
+		}, &st.Applications); err != nil {
+			return nil, err
+		}
+	}
 	st.Students = len(students)
 	monday := mondayOf(now)
 	digestDue := forceDigest || now.Sub(monday) >= 9*time.Hour // понедельник с 9:00 и до конца недели (догонит пропущенный)
@@ -419,6 +455,16 @@ func (s *Service) NotifyTick(ctx context.Context, now time.Time, forceDigest boo
 		}
 	}
 	return st, nil
+}
+
+func applicationLabel(a storage.Application) string {
+	switch {
+	case a.Title != "" && a.Company != "":
+		return a.Title + " в " + a.Company
+	case a.Title != "":
+		return a.Title
+	}
+	return a.Company
 }
 
 // shortHash — короткий стабильный отпечаток для ключей дедупликации.
