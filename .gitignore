@@ -6,3 +6,4 @@ bin/
 coverage.*
 .claude/hillclimb/**/traces/
 *.docx
+backups/

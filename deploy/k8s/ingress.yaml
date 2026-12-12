@@ -1,0 +1,26 @@
+# Пример для ingress-nginx. Чат отвечает потоком (SSE): буферизацию выключаем, таймауты увеличиваем.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: pulse-career
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-body-size: 6m     # импорт резюме и CSV каталога
+    # /metrics наружу не отдаём: его читает Prometheus внутри кластера
+    nginx.ingress.kubernetes.io/server-snippet: |
+      location = /metrics { return 404; }
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [career.example.ru]
+      secretName: pulse-career-tls
+  rules:
+    - host: career.example.ru
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: pulse-career, port: { name: http } }
