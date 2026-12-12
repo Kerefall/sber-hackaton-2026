@@ -634,6 +634,7 @@ go run ./cmd/loadtest -base http://localhost:8080/api/v1 -users 100 -duration 60
 | `ANTHROPIC_CHAT_EFFORT` / `ANTHROPIC_PLAN_EFFORT` | `low` / `high` | глубина рассуждений |
 | `ANTHROPIC_FALLBACKS` | `true` | серверный фолбэк при отказе модели |
 | `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL` | — | OpenAI-совместимый провайдер |
+| `GIGACHAT_AUTH_KEY`, `GIGACHAT_SCOPE`, `GIGACHAT_MODEL`, `GIGACHAT_CA_FILE` | —, `GIGACHAT_API_PERS`, `GigaChat-2-Max`, — | нативный GigaChat при `LLM_PROVIDER=gigachat`: токен OAuth получается и обновляется сам; `GIGACHAT_OAUTH_URL`, `GIGACHAT_BASE_URL` — для стенда |
 | `LLM_TIMEOUT` | `3m` | таймаут одного обращения |
 | `EMBEDDINGS_PROVIDER` | `local` | `local` \| `voyage` \| `openai` \| `off` |
 | `EMBEDDINGS_MODEL` | `voyage-3.5` для voyage | модель эмбеддингов |

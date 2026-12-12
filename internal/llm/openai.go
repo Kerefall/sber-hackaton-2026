@@ -20,6 +20,9 @@ type OpenAICompatible struct {
 	apiKey  string
 	model   string
 	http    *http.Client
+	name    string
+	// token — источник короткоживущего токена (GigaChat); nil — статический apiKey.
+	token func(ctx context.Context) (string, error)
 }
 
 func NewOpenAICompatible(cfg config.LLMConfig) *OpenAICompatible {
@@ -31,7 +34,12 @@ func NewOpenAICompatible(cfg config.LLMConfig) *OpenAICompatible {
 	}
 }
 
-func (o *OpenAICompatible) Name() string { return "openai-compatible" }
+func (o *OpenAICompatible) Name() string {
+	if o.name != "" {
+		return o.name
+	}
+	return "openai-compatible"
+}
 
 type oaMsg struct {
 	Role    string `json:"role"`
@@ -74,7 +82,14 @@ func (o *OpenAICompatible) do(ctx context.Context, body oaReq) (*http.Response, 
 		return nil, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
-	if o.apiKey != "" {
+	switch {
+	case o.token != nil:
+		tok, err := o.token(ctx)
+		if err != nil {
+			return nil, err
+		}
+		httpReq.Header.Set("Authorization", "Bearer "+tok)
+	case o.apiKey != "":
 		httpReq.Header.Set("Authorization", "Bearer "+o.apiKey)
 	}
 	resp, err := o.http.Do(httpReq)

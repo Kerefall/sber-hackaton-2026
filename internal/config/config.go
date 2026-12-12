@@ -60,6 +60,14 @@ type LLMConfig struct {
 	OpenAIAPIKey  string
 	OpenAIModel   string
 
+	// GigaChat (нативный API Сбера): ключ авторизации из личного кабинета, токен выдаёт OAuth.
+	GigaChatAuthKey  string
+	GigaChatScope    string
+	GigaChatOAuthURL string
+	GigaChatBaseURL  string
+	GigaChatModel    string
+	GigaChatCAFile   string // сертификат НУЦ Минцифры, если его нет в системном хранилище
+
 	Timeout time.Duration
 }
 
@@ -109,6 +117,12 @@ func Load() Config {
 			OpenAIBaseURL:         env("OPENAI_BASE_URL", "http://localhost:11434/v1"),
 			OpenAIAPIKey:          env("OPENAI_API_KEY", ""),
 			OpenAIModel:           env("OPENAI_MODEL", "qwen2.5:7b-instruct"),
+			GigaChatAuthKey:       env("GIGACHAT_AUTH_KEY", ""),
+			GigaChatScope:         env("GIGACHAT_SCOPE", "GIGACHAT_API_PERS"),
+			GigaChatOAuthURL:      env("GIGACHAT_OAUTH_URL", "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"),
+			GigaChatBaseURL:       env("GIGACHAT_BASE_URL", "https://gigachat.devices.sberbank.ru/api/v1"),
+			GigaChatModel:         env("GIGACHAT_MODEL", "GigaChat-2-Max"),
+			GigaChatCAFile:        env("GIGACHAT_CA_FILE", ""),
 			Timeout:               envDuration("LLM_TIMEOUT", 3*time.Minute),
 		},
 		Embeddings: loadEmbeddings(),

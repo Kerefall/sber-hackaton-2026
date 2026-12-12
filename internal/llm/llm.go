@@ -66,7 +66,13 @@ func New(cfg config.LLMConfig) (Provider, error) {
 	switch strings.ToLower(cfg.Provider) {
 	case "anthropic", "claude":
 		return NewAnthropic(cfg), nil
-	case "openai", "openai-compatible", "yandexgpt", "gigachat", "ollama":
+	case "gigachat":
+		if cfg.GigaChatAuthKey == "" {
+			// без ключа — GigaChat через OpenAI-совместимый шлюз (OPENAI_BASE_URL)
+			return NewOpenAICompatible(cfg), nil
+		}
+		return NewGigaChat(cfg)
+	case "openai", "openai-compatible", "yandexgpt", "ollama":
 		return NewOpenAICompatible(cfg), nil
 	case "mock", "":
 		m := NewMock()
