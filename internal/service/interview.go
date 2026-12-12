@@ -168,6 +168,11 @@ type AnswerResult struct {
 
 // AnswerInterview разбирает ответ на вопрос n. Когда отвечены все вопросы, собеседование завершается.
 func (s *Service) AnswerInterview(ctx context.Context, userID, id string, n int, text string) (*AnswerResult, error) {
+	return s.answerInterview(ctx, userID, id, n, text, true)
+}
+
+// answerInterview — разбор ответа; checkLimit=false, когда лимит уже учтён (ход чата).
+func (s *Service) answerInterview(ctx context.Context, userID, id string, n int, text string, checkLimit bool) (*AnswerResult, error) {
 	text = strings.TrimSpace(text)
 	if text == "" || utf8.RuneCountInString(text) > interviewMaxAnswer {
 		return nil, fmt.Errorf("%w: ответ должен быть от 1 до %d символов", domain.ErrValidation, interviewMaxAnswer)
@@ -175,7 +180,7 @@ func (s *Service) AnswerInterview(ctx context.Context, userID, id string, n int,
 	if !isUUID(id) {
 		return nil, domain.ErrNotFound
 	}
-	if !s.limiter.Allow(ctx, userID) {
+	if checkLimit && !s.limiter.Allow(ctx, userID) {
 		return nil, domain.ErrRateLimited
 	}
 	iv, err := s.store.GetInterview(ctx, id)

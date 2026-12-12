@@ -215,6 +215,14 @@ type SessionState struct {
 	// Quiz — идущий мини-тест soft skills (nil — теста нет); QuizDone — тест в этой беседе пройден.
 	Quiz     *QuizState `json:"quiz,omitempty"`
 	QuizDone bool       `json:"quiz_done,omitempty"`
+	// Interview — идущее в чате тренировочное собеседование (nil — нет).
+	Interview *InterviewChatState `json:"interview,omitempty"`
+}
+
+// InterviewChatState — собеседование тренажёра, которое идёт прямо в беседе.
+type InterviewChatState struct {
+	ID        string `json:"id"`
+	RoleTitle string `json:"role_title"`
 }
 
 // QuizState — прогресс мини-теста soft skills внутри беседы.

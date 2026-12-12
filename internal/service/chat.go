@@ -158,6 +158,7 @@ type TurnResult struct {
 	ResumeImport     *ResumeImport            `json:"resume_import,omitempty"`
 	SkillChecks      []SkillCheckInfo         `json:"skill_checks,omitempty"` // предложение подтвердить навык задачами
 	Outcome          *OutcomeHint             `json:"outcome,omitempty"`      // студент рассказал о стажировке, оффере, работе
+	Interview        *InterviewChatView       `json:"interview,omitempty"`    // тренировочное собеседование в чате
 }
 
 // SendMessage обрабатывает реплику студента: ответ ассистента (потоково) + параллельное
@@ -211,6 +212,15 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 	checkSkill, wantsCheck := "", false
 	if cs.Mode == domain.ModeExplore && cs.State.Quiz == nil && !isVacancy && !isResume {
 		checkSkill, wantsCheck = skillCheckRequest(cat, text)
+	}
+	// Тренировочное собеседование в чате: «давай порепетируем собеседование на аналитика».
+	if cs.Mode == domain.ModeExplore && cs.State.Quiz == nil &&
+		(cs.State.Interview != nil || (wantsInterview(text) && !isVacancy && !isResume && !wantsCheck)) {
+		if safety == "none" {
+			return s.interviewTurn(ctx, cs, userMsg, cat, p, text, em)
+		}
+		// забота важнее тренировки: при признаках стресса собеседование прерывается
+		cs.State.Interview = nil
 	}
 	if cs.Mode == domain.ModeExplore && (cs.State.Quiz != nil || (wantsQuiz(text) && !isVacancy && !isResume && !wantsCheck)) {
 		if safety == "none" {
