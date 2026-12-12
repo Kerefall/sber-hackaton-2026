@@ -21,6 +21,7 @@ import (
 	"github.com/pulse/career-assistant/internal/semantic"
 	"github.com/pulse/career-assistant/internal/service"
 	"github.com/pulse/career-assistant/internal/storage"
+	"github.com/pulse/career-assistant/internal/telegram"
 )
 
 func main() {
@@ -55,6 +56,32 @@ func setupSemantic(ctx context.Context, cfg config.Config, store *storage.Store,
 	}
 	log.Info("semantic search enabled", "model", emb.Model(), "backend", vs.Backend())
 	return semantic.NewEngine(emb, vs, ec.MinScore, log)
+}
+
+// setupTelegram подключает бота, если задан TELEGRAM_BOT_TOKEN. Ошибка Telegram не мешает запуску:
+// уведомления остаются в приложении, доставка в Telegram просто выключена.
+func setupTelegram(ctx context.Context, tc config.TelegramConfig, svc *service.Service, log *slog.Logger) {
+	if tc.BotToken == "" {
+		return
+	}
+	client := telegram.New(tc.APIURL, tc.BotToken)
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	me, err := client.GetMe(cctx)
+	if err != nil {
+		log.Warn("telegram disabled: bot check failed", "err", err) // токен в текст ошибки не попадает
+		return
+	}
+	poll := tc.WebhookURL == ""
+	if !poll {
+		if err := client.SetWebhook(cctx, tc.WebhookURL, tc.WebhookSecret); err != nil {
+			log.Warn("telegram: setWebhook failed, falling back to polling", "err", err)
+			poll = true
+		}
+	}
+	svc.SetTelegram(client, me.Username)
+	log.Info("telegram enabled", "bot", me.Username, "updates", map[bool]string{true: "polling", false: "webhook"}[poll])
+	go svc.RunTelegram(ctx, tc.SendInterval, poll)
 }
 
 func run(log *slog.Logger) error {
@@ -130,6 +157,7 @@ func run(log *slog.Logger) error {
 	}
 	// напоминания о мероприятиях, отставании от плана, новых вакансиях и дайджест недели
 	go svc.RunNotifier(ctx, cfg.NotifyInterval)
+	setupTelegram(ctx, cfg.Telegram, svc, log)
 
 	errCh := make(chan error, 1)
 	go func() {

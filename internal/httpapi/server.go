@@ -96,6 +96,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/me/digest", auth(s.digest))
 
 	// --- портфолио и резюме ---
+	mux.Handle("GET /api/v1/me/telegram", auth(s.telegramStatus))
+	mux.Handle("POST /api/v1/me/telegram/link", auth(s.telegramLink))
+	mux.Handle("PATCH /api/v1/me/telegram", auth(s.telegramSettings))
+	mux.Handle("DELETE /api/v1/me/telegram", auth(s.telegramUnlink))
+	mux.HandleFunc("POST /api/v1/integrations/telegram/webhook", s.telegramWebhook)
 	mux.Handle("GET /api/v1/skill-checks", auth(s.skillChecks))
 	mux.Handle("POST /api/v1/skill-checks/{skill}/start", auth(s.startSkillCheck))
 	mux.Handle("POST /api/v1/skill-checks/attempts/{id}/submit", auth(s.submitSkillCheck))

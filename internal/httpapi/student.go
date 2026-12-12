@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/pulse/career-assistant/internal/domain"
 	"github.com/pulse/career-assistant/internal/service"
+	"github.com/pulse/career-assistant/internal/telegram"
 )
 
 // decodeOptional — как decode, но пустое тело допустимо (все поля необязательны).
@@ -264,4 +267,66 @@ func (s *Server) submitSkillCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, res)
+}
+
+// ---------- Telegram ----------
+
+func (s *Server) telegramStatus(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.TelegramStatus(r.Context(), claimsFrom(r).UserID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}
+
+func (s *Server) telegramLink(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.TelegramLinkCode(r.Context(), claimsFrom(r).UserID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 201, res)
+}
+
+func (s *Server) telegramSettings(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Kinds []string `json:"kinds"`
+	}
+	if err := decode(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	res, err := s.svc.SetTelegramKinds(r.Context(), claimsFrom(r).UserID, in.Kinds)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}
+
+func (s *Server) telegramUnlink(w http.ResponseWriter, r *http.Request) {
+	if err := s.svc.UnlinkTelegram(r.Context(), claimsFrom(r).UserID); err != nil {
+		writeError(w, err)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+// telegramWebhook принимает обновления бота. Подлинность — по секрету в заголовке, который
+// Telegram присылает с каждым запросом (задаётся при setWebhook).
+func (s *Server) telegramWebhook(w http.ResponseWriter, r *http.Request) {
+	secret := s.cfg.Telegram.WebhookSecret
+	got := r.Header.Get("X-Telegram-Bot-Api-Secret-Token")
+	if secret == "" || subtle.ConstantTimeCompare([]byte(got), []byte(secret)) != 1 {
+		http.NotFound(w, r)
+		return
+	}
+	var up telegram.Update
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&up); err != nil {
+		w.WriteHeader(200) // некорректное обновление повторять бессмысленно
+		return
+	}
+	s.svc.HandleTelegramUpdate(r.Context(), up)
+	w.WriteHeader(200)
 }

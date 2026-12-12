@@ -30,6 +30,9 @@ type Service struct {
 	limiter      limiter // сообщения в чате
 	genLimiter   limiter // генерация траекторий
 	loginLimiter limiter // попытки входа на один email
+
+	tg    tgAPI  // Telegram-бот; nil — доставка в Telegram выключена
+	tgBot string // имя бота без @
 }
 
 func New(store *storage.Store, provider llm.Provider, cfg config.Config, log *slog.Logger) *Service {

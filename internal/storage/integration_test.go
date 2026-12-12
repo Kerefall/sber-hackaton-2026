@@ -635,3 +635,121 @@ func TestIntegrationSkillChecks(t *testing.T) {
 		t.Fatalf("сводка: %+v %v", stats, err)
 	}
 }
+
+// Telegram: одноразовый код, переход чата между аккаунтами, очередь без повторной отправки.
+func TestIntegrationTelegram(t *testing.T) {
+	s, ctx := needDB(t)
+	u1, u2 := newUser(t, s, ctx), newUser(t, s, ctx)
+	// уведомление до привязки в Telegram не уходит
+	_, _ = s.AddNotification(ctx, &domain.Notification{UserID: u1, Kind: "weekly_digest", Title: "старое"})
+	time.Sleep(10 * time.Millisecond)
+
+	if _, err := s.SaveTelegramCode(ctx, u1, "h1", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if uid, err := s.ConsumeTelegramCode(ctx, "h1", 1001, "ivan"); err != nil || uid != u1 {
+		t.Fatalf("привязка: %s %v", uid, err)
+	}
+	if _, err := s.ConsumeTelegramCode(ctx, "h1", 1001, "ivan"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("код одноразовый: %v", err)
+	}
+	if _, err := s.SaveTelegramCode(ctx, u2, "h2", time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if _, err := s.ConsumeTelegramCode(ctx, "h2", 1002, ""); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("истёкший код: %v", err)
+	}
+
+	for i := 0; i < 5; i++ {
+		_, _ = s.AddNotification(ctx, &domain.Notification{UserID: u1, Kind: "new_vacancy", Title: fmt.Sprintf("вакансия %d", i)})
+	}
+	_, _ = s.AddNotification(ctx, &domain.Notification{UserID: u2, Kind: "new_vacancy", Title: "не привязан"})
+
+	// два экземпляра забирают очередь одновременно: каждое уведомление — ровно одному
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	seen := map[string]int{}
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			items, err := s.ClaimTelegramOutbox(ctx, 10, time.Minute)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			mu.Lock()
+			for _, it := range items {
+				seen[it.ID]++
+				if it.ChatID != 1001 || it.Title == "старое" || it.Title == "не привязан" {
+					t.Errorf("лишнее в очереди: %+v", it)
+				}
+			}
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	if len(seen) != 5 {
+		t.Fatalf("забрано %d уведомлений, ожидали 5", len(seen))
+	}
+	for id, n := range seen {
+		if n != 1 {
+			t.Fatalf("уведомление %s забрано %d раз", id, n)
+		}
+	}
+	if again, _ := s.ClaimTelegramOutbox(ctx, 10, time.Minute); len(again) != 0 {
+		t.Fatalf("арендованные уведомления не должны выдаваться повторно: %d", len(again))
+	}
+	// отправленное не возвращается, неудачное — возвращается после паузы
+	ids := make([]string, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	for _, id := range ids[1:] {
+		_ = s.MarkTelegramSent(ctx, id)
+	}
+	_ = s.MarkTelegramFailed(ctx, ids[0], "timeout", 0)
+	retry, _ := s.ClaimTelegramOutbox(ctx, 10, time.Minute)
+	if len(retry) != 1 || retry[0].ID != ids[0] || retry[0].Attempts != 2 {
+		t.Fatalf("повтор неудачного: %+v", retry)
+	}
+
+	// фильтр по видам
+	if err := s.SetTelegramKinds(ctx, u1, []string{"event_reminder"}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = s.AddNotification(ctx, &domain.Notification{UserID: u1, Kind: "new_vacancy", Title: "не нужен"})
+	_, _ = s.AddNotification(ctx, &domain.Notification{UserID: u1, Kind: "event_reminder", Title: "нужен"})
+	got, _ := s.ClaimTelegramOutbox(ctx, 10, time.Minute)
+	if len(got) != 1 || got[0].Title != "нужен" {
+		t.Fatalf("фильтр по видам: %+v", got)
+	}
+
+	// чат переходит к другому аккаунту
+	_, _ = s.SaveTelegramCode(ctx, u2, "h3", time.Minute)
+	if uid, err := s.ConsumeTelegramCode(ctx, "h3", 1001, "ivan"); err != nil || uid != u2 {
+		t.Fatalf("перепривязка: %v", err)
+	}
+	if _, err := s.TelegramLinkByUser(ctx, u1); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("старая привязка должна сняться: %v", err)
+	}
+	if ok, _ := s.DeleteTelegramLinkByChat(ctx, 1001); !ok {
+		t.Fatal("/stop")
+	}
+
+	// только один экземпляр держит опрос бота
+	rel, ok, err := s.TryAdvisoryLock(ctx, "it-poll")
+	if err != nil || !ok {
+		t.Fatalf("первый: %v %v", ok, err)
+	}
+	if _, ok2, _ := s.TryAdvisoryLock(ctx, "it-poll"); ok2 {
+		t.Fatal("второй экземпляр не должен получить блокировку")
+	}
+	rel()
+	rel2, ok3, _ := s.TryAdvisoryLock(ctx, "it-poll")
+	if !ok3 {
+		t.Fatal("после освобождения блокировку можно взять")
+	}
+	rel2()
+}
