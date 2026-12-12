@@ -98,13 +98,13 @@ func (s *Store) ListMessages(ctx context.Context, sessionID string, limit int) (
 // ---------- Траектории ----------
 
 const trajCols = `t.id, t.user_id, t.session_id, t.role_id, coalesce(r.title,''), t.kind, t.title, t.summary, t.rationale,
-	t.match_score, t.breakdown, t.gaps, t.status, t.source, t.created_at, t.updated_at, t.started_at, t.replaced_by`
+	t.match_score, t.breakdown, t.gaps, t.status, t.source, t.created_at, t.updated_at, t.started_at, t.replaced_by, t.uncertainty`
 
 func scanTrajectory(row interface{ Scan(...any) error }) (*domain.Trajectory, error) {
 	var t domain.Trajectory
 	var sid, rid, repl *string
 	if err := row.Scan(&t.ID, &t.UserID, &sid, &rid, &t.RoleTitle, &t.Kind, &t.Title, &t.Summary, &t.Rationale,
-		&t.MatchScore, &t.Breakdown, &t.Gaps, &t.Status, &t.Source, &t.CreatedAt, &t.UpdatedAt, &t.StartedAt, &repl); err != nil {
+		&t.MatchScore, &t.Breakdown, &t.Gaps, &t.Status, &t.Source, &t.CreatedAt, &t.UpdatedAt, &t.StartedAt, &repl, &t.Uncertainty); err != nil {
 		return nil, mapErr(err)
 	}
 	t.SessionID, t.RoleID, t.ReplacedBy = deref(sid), deref(rid), deref(repl)
@@ -133,9 +133,9 @@ func (s *Store) ReplaceProposed(ctx context.Context, userID string, plans []doma
 
 func insertTrajectory(ctx context.Context, tx pgx.Tx, t *domain.Trajectory) error {
 	err := tx.QueryRow(ctx, `INSERT INTO trajectories(user_id, session_id, role_id, kind, title, summary, rationale, match_score,
-			breakdown, gaps, status, source, started_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id, created_at, updated_at`,
+			breakdown, gaps, status, source, started_at, uncertainty) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id, created_at, updated_at`,
 		t.UserID, nullable(t.SessionID), nullable(t.RoleID), t.Kind, t.Title, t.Summary, t.Rationale, t.MatchScore,
-		t.Breakdown, nz(t.Gaps), t.Status, t.Source, t.StartedAt).Scan(&t.ID, &t.CreatedAt, &t.UpdatedAt)
+		t.Breakdown, nz(t.Gaps), t.Status, t.Source, t.StartedAt, nz(t.Uncertainty)).Scan(&t.ID, &t.CreatedAt, &t.UpdatedAt)
 	if err != nil {
 		return mapErr(err)
 	}

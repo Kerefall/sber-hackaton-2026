@@ -298,15 +298,17 @@ type Trajectory struct {
 	MatchScore float64            `json:"match_score"`
 	Breakdown  map[string]float64 `json:"breakdown"`
 	Gaps       []SkillGap         `json:"gaps"`
-	Status     string             `json:"status"` // proposed | active | archived
-	Source     string             `json:"source"` // llm | rules
-	Steps      []TrajectoryStep   `json:"steps"`
-	Progress   float64            `json:"progress"`
-	StartedAt  *time.Time         `json:"started_at,omitempty"`  // когда траекторию приняли (status=active)
-	ReplacedBy string             `json:"replaced_by,omitempty"` // новая версия после перестройки
-	Pace       *Pace              `json:"pace,omitempty"`        // темп прохождения (вычисляется)
-	CreatedAt  time.Time          `json:"created_at"`
-	UpdatedAt  time.Time          `json:"updated_at"`
+	// Uncertainty — что в плане известно не наверняка: навык без материалов в каталоге, нет теста, мало данных.
+	Uncertainty []Uncertainty    `json:"uncertainty"`
+	Status      string           `json:"status"` // proposed | active | archived
+	Source      string           `json:"source"` // llm | rules
+	Steps       []TrajectoryStep `json:"steps"`
+	Progress    float64          `json:"progress"`
+	StartedAt   *time.Time       `json:"started_at,omitempty"`  // когда траекторию приняли (status=active)
+	ReplacedBy  string           `json:"replaced_by,omitempty"` // новая версия после перестройки
+	Pace        *Pace            `json:"pace,omitempty"`        // темп прохождения (вычисляется)
+	CreatedAt   time.Time        `json:"created_at"`
+	UpdatedAt   time.Time        `json:"updated_at"`
 }
 
 // Pace — насколько студент успевает по плану принятой траектории.
@@ -327,6 +329,8 @@ const (
 	StepEvent   StepKind = "event"
 	StepVacancy StepKind = "vacancy"
 	StepAction  StepKind = "action" // самостоятельное действие: пет-проект, разговор с экспертом...
+	// StepTest — тест платформы: ref_id "ability:logic|numeric" (тест способностей) или "skillcheck:<навык>".
+	StepTest StepKind = "test"
 )
 
 type TrajectoryStep struct {
@@ -346,6 +350,14 @@ type TrajectoryStep struct {
 	StartsAt     *time.Time `json:"starts_at,omitempty"`
 	// Stale — шаг устарел: past (мероприятие прошло), unavailable (курс снят), closed (вакансия закрыта).
 	Stale string `json:"stale,omitempty"`
+}
+
+// Uncertainty — явная пометка неопределённости в карте траектории (не догадка, а честное «не знаем»).
+type Uncertainty struct {
+	Kind       string `json:"kind"`            // no_catalog_material | no_events | no_ability_test | low_profile_data | unverified_skill
+	Skill      string `json:"skill,omitempty"` // навык, если пометка о нём
+	Text       string `json:"text"`
+	Suggestion string `json:"suggestion,omitempty"`
 }
 
 type SkillGap struct {

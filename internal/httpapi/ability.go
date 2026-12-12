@@ -84,3 +84,16 @@ func (s *Server) myAbility(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, res)
 }
+
+func (s *Server) competencyModel(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, map[string]any{"model": "Модель компетенций Сбера 2026", "competencies": service.CompetencyModel()})
+}
+
+func (s *Server) myCompetencies(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.MyCompetencies(r.Context(), claimsFrom(r).UserID, r.URL.Query().Get("role_id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}

@@ -95,6 +95,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/v1/events/{id}/registration", auth(s.cancelEventRegistration))
 	mux.Handle("GET /api/v1/me/events", auth(s.myEvents))
 	mux.Handle("GET /api/v1/me/ability", auth(s.myAbility))
+	mux.Handle("GET /api/v1/me/competencies", auth(s.myCompetencies))
+	mux.Handle("GET /api/v1/competencies", auth(s.competencyModel))
 	mux.Handle("GET /api/v1/events/{id}/calendar.ics", auth(s.eventICS))
 	mux.Handle("GET /api/v1/me/calendar.ics", auth(s.myCalendarICS))
 	mux.Handle("GET /api/v1/me/calendar/feed", auth(s.calendarFeedStatus))

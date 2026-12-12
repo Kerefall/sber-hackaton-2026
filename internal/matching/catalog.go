@@ -229,3 +229,30 @@ func overlap(tags, wants []string) (matched []string) {
 	}
 	return matched
 }
+
+// HasMaterial — есть ли в каталоге хоть один активный курс/материал или будущее мероприятие,
+// развивающие навык. Нет — значит, разрыв по навыку план закрыть не может, и это надо сказать прямо.
+func (c *Catalog) HasMaterial(skill string) bool {
+	for i := range c.Courses {
+		if !c.Courses[i].IsActive {
+			continue
+		}
+		for _, cs := range c.Courses[i].Skills {
+			if cs.Skill == skill {
+				return true
+			}
+		}
+	}
+	now := time.Now()
+	for i := range c.Events {
+		if c.Events[i].StartsAt.Before(now) {
+			continue
+		}
+		for _, s := range c.Events[i].Skills {
+			if s == skill {
+				return true
+			}
+		}
+	}
+	return false
+}

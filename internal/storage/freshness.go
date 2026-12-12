@@ -33,9 +33,9 @@ SELECT st.id, st.trajectory_id, t.user_id, coalesce(t.role_id::text, ''), st.kin
        END, t.status
   FROM trajectory_steps st
   JOIN trajectories t ON t.id = st.trajectory_id AND t.status IN ('proposed', 'active')
-  LEFT JOIN courses c   ON st.kind = 'course'  AND c.id = st.ref_id
-  LEFT JOIN events e    ON st.kind = 'event'   AND e.id = st.ref_id
-  LEFT JOIN vacancies v ON st.kind = 'vacancy' AND v.id = st.ref_id
+  LEFT JOIN courses c   ON st.kind = 'course'  AND c.id::text = st.ref_id
+  LEFT JOIN events e    ON st.kind = 'event'   AND e.id::text = st.ref_id
+  LEFT JOIN vacancies v ON st.kind = 'vacancy' AND v.id::text = st.ref_id
  WHERE st.status IN ('todo', 'in_progress') AND st.kind IN ('course', 'event', 'vacancy')
    AND ((st.kind = 'course'  AND (c.id IS NULL OR NOT c.is_active))
      OR (st.kind = 'event'   AND (e.id IS NULL OR e.starts_at < now()))

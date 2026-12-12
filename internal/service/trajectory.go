@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/pulse/career-assistant/internal/skillcheck"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -70,6 +71,7 @@ func (s *Service) GenerateTrajectories(ctx context.Context, userID string, in Ge
 		for i := range plans {
 			if lp, ok := llmPlans[cands[i].Pick.RoleID]; ok {
 				if merged, ok := mergePlan(cat, cands[i], plans[i], lp); ok {
+					matching.AddChecks(cat, cands[i], p, &merged, skillcheck.Has)
 					plans[i] = merged
 					used++
 				}

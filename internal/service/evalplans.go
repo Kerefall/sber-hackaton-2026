@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"github.com/pulse/career-assistant/internal/skillcheck"
 	"io"
 	"log/slog"
 	"time"
@@ -71,6 +72,7 @@ func (s *Service) EvalPlans(ctx context.Context, cat *matching.Catalog, p *domai
 			st.Returned = true
 			st = rawStats(c, lp, st)
 			if merged, ok := mergePlan(cat, c, plans[i], lp); ok {
+				matching.AddChecks(cat, c, p, &merged, skillcheck.Has)
 				plans[i], st.Accepted = merged, true
 				used++
 			}

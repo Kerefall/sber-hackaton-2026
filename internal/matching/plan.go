@@ -2,8 +2,8 @@ package matching
 
 import (
 	"fmt"
+	"github.com/pulse/career-assistant/internal/skillcheck"
 	"math"
-	"sort"
 	"strings"
 	"time"
 
@@ -132,10 +132,8 @@ func RuleBasedPlan(cat *Catalog, c Candidate, p *domain.StudentProfile) domain.T
 		})
 	}
 	// мероприятия привязаны к датам и могут оказаться позже курсов — показываем шаги в порядке недель
-	sort.SliceStable(t.Steps, func(i, j int) bool { return t.Steps[i].WeekFrom < t.Steps[j].WeekFrom })
-	for i := range t.Steps {
-		t.Steps[i].Order = i + 1
-	}
+	// (AddChecks сортирует и нумерует шаги)
+	AddChecks(cat, c, p, &t, skillcheck.Has)
 	return t
 }
 
