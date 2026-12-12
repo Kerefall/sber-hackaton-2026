@@ -18,6 +18,9 @@ tags:
   - name: catalog
   - name: dialog
   - name: trajectories
+  - name: events
+  - name: notifications
+  - name: portfolio
   - name: admin
   - name: integrations
 components:
@@ -109,6 +112,7 @@ components:
         quiz_result: { $ref: '#/components/schemas/QuizResult' }
         comparison: { $ref: '#/components/schemas/RoleComparison' }
         vacancy: { $ref: '#/components/schemas/VacancyAnalysis' }
+        resume_import: { $ref: '#/components/schemas/ResumeImport' }
         catalog_hits:
           type: array
           description: 'Элементы каталога, найденные по смыслу реплики (RAG); те же данные приходят SSE-событием catalog_hits'
@@ -290,6 +294,9 @@ components:
         source: { type: string, enum: [llm, rules] }
         progress: { type: number }
         steps: { type: array, items: { $ref: '#/components/schemas/Step' } }
+        started_at: { type: string, format: date-time, description: 'Когда траекторию приняли' }
+        replaced_by: { type: string, description: 'Новая версия после перестройки' }
+        pace: { $ref: '#/components/schemas/Pace' }
     ImportPayload:
       type: object
       properties:
@@ -298,6 +305,130 @@ components:
         courses: { type: array, items: { type: object } }
         events: { type: array, items: { type: object }, description: 'role_ids можно указывать external_id ролей' }
         vacancies: { type: array, items: { type: object }, description: 'Роль можно указать через role_external_id' }
+    Pace:
+      type: object
+      description: Темп прохождения принятой траектории (неделя плана N = N-я неделя после started_at)
+      properties:
+        status: { type: string, enum: [on_track, behind, ahead, finished, not_started] }
+        current_week: { type: integer }
+        planned_week: { type: integer, description: 'Неделя первого незавершённого шага' }
+        weeks_behind: { type: integer }
+        overdue: { type: integer, description: 'Шаги, срок которых прошёл (мероприятия не считаются)' }
+        weeks_left: { type: integer }
+        hint: { type: string }
+    RebuildResult:
+      type: object
+      properties:
+        trajectory: { $ref: '#/components/schemas/Trajectory' }
+        previous_id: { type: string, description: 'Старая версия, теперь archived с replaced_by' }
+        kept: { type: array, items: { type: string }, description: 'Пройденные и начатые шаги, перенесённые в новую версию' }
+        added: { type: array, items: { type: string } }
+        removed: { type: array, items: { type: string } }
+        weeks_before: { type: integer }
+        weeks_after: { type: integer }
+        summary: { type: string }
+    EventRegistration:
+      type: object
+      properties:
+        id: { type: string }
+        event_id: { type: string }
+        user_id: { type: string }
+        status: { type: string, enum: [registered, waitlisted, cancelled, attended, no_show] }
+        position: { type: integer, description: 'Место в листе ожидания (с 1)' }
+        queued_at: { type: string, format: date-time }
+        event_title: { type: string }
+        event_starts_at: { type: string, format: date-time }
+        user_name: { type: string, description: 'Только в списке для куратора' }
+        user_email: { type: string, description: 'Только в списке для куратора' }
+    EventAvailability:
+      type: object
+      properties:
+        event: { type: object }
+        capacity: { type: integer, description: '0 — без ограничений' }
+        registered: { type: integer }
+        seats_left: { type: integer, description: '-1 — без ограничений' }
+        waitlist: { type: integer }
+        my_status: { type: string }
+        my_position: { type: integer }
+    Notification:
+      type: object
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [event_seat, event_reminder, step_overdue, new_vacancy, weekly_digest] }
+        title: { type: string }
+        body: { type: string }
+        ref_kind: { type: string, enum: [event, trajectory, vacancy, digest] }
+        ref_id: { type: string }
+        read_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+    Digest:
+      type: object
+      properties:
+        week_of: { type: string, description: 'Понедельник недели (МСК), YYYY-MM-DD' }
+        trajectories: { type: array, items: { type: object, properties: { id: { type: string }, title: { type: string }, progress: { type: number }, pace: { $ref: '#/components/schemas/Pace' } } } }
+        this_week: { type: array, items: { type: object, properties: { trajectory_id: { type: string }, step_id: { type: string }, title: { type: string }, kind: { type: string }, status: { type: string }, overdue: { type: boolean } } } }
+        events: { type: array, items: { type: object, properties: { id: { type: string }, title: { type: string }, starts_at: { type: string, format: date-time }, registered: { type: boolean }, status: { type: string }, position: { type: integer } } } }
+        new_vacancies: { type: array, items: { type: object, properties: { id: { type: string }, title: { type: string }, company: { type: string }, coverage: { type: number }, url: { type: string } } } }
+        text: { type: string, description: 'Готовый текст дайджеста' }
+    PortfolioItem:
+      type: object
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [project, course, event, experience, achievement] }
+        title: { type: string }
+        description: { type: string }
+        url: { type: string }
+        skills: { type: array, items: { type: string }, description: 'id навыков справочника (на вход можно названия и синонимы)' }
+        source: { type: string, enum: [manual, trajectory, resume] }
+        ref_kind: { type: string }
+        ref_id: { type: string }
+        occurred_at: { type: string, format: date-time }
+        hidden: { type: boolean, description: 'Не показывать в резюме' }
+    PortfolioInput:
+      type: object
+      properties:
+        kind: { type: string, enum: [project, course, event, experience, achievement] }
+        title: { type: string, maxLength: 200 }
+        description: { type: string, maxLength: 3000 }
+        url: { type: string, description: 'http(s)://…' }
+        skills: { type: array, items: { type: string } }
+        occurred_at: { type: string, description: 'YYYY-MM-DD или RFC3339' }
+        hidden: { type: boolean }
+    ResumeEntry:
+      type: object
+      properties: { title: { type: string }, description: { type: string }, url: { type: string }, date: { type: string, description: 'ММ.ГГГГ' }, skills: { type: array, items: { type: string } } }
+    Resume:
+      type: object
+      properties:
+        name: { type: string }
+        email: { type: string }
+        city: { type: string }
+        headline: { type: string }
+        target_role: { type: object, properties: { role_id: { type: string }, title: { type: string }, score: { type: number } } }
+        education: { type: string }
+        summary: { type: string }
+        hard_skills: { type: array, items: { type: object, properties: { id: { type: string }, name: { type: string }, level: { type: number }, label: { type: string }, for_role: { type: boolean } } } }
+        soft_skills: { type: array, items: { type: object } }
+        projects: { type: array, items: { $ref: '#/components/schemas/ResumeEntry' } }
+        experience: { type: array, items: { $ref: '#/components/schemas/ResumeEntry' } }
+        courses: { type: array, items: { $ref: '#/components/schemas/ResumeEntry' } }
+        events: { type: array, items: { $ref: '#/components/schemas/ResumeEntry' } }
+        tips: { type: array, items: { type: string } }
+        source: { type: string, enum: [rules, llm] }
+        markdown: { type: string }
+    ResumeImport:
+      type: object
+      properties:
+        skills: { type: array, items: { type: object, properties: { skill: { type: string }, name: { type: string }, soft: { type: boolean }, level: { type: number, description: 'Самооценка из резюме, не выше 3' }, current: { type: number }, action: { type: string, enum: [add, raise, keep] }, evidence: { type: string } } } }
+        fields: { type: object, additionalProperties: { type: string }, description: 'Пустые поля профиля, которые будут заполнены' }
+        experience: { type: array, items: { type: string } }
+        projects: { type: array, items: { type: object, properties: { title: { type: string }, description: { type: string }, url: { type: string } } } }
+        unknown_terms: { type: array, items: { type: string } }
+        unknown_hints: { type: object }
+        source: { type: string, enum: [rules, llm+rules] }
+        applied: { type: boolean }
+        changes: { type: array, items: { type: string } }
+        summary: { type: string }
 security:
   - bearer: []
 paths:
@@ -484,7 +615,7 @@ paths:
       tags: [dialog]
       description: |
         Server-Sent Events. События: `ping`, `user_message`, `delta` ({text}), `reset` (LLM недоступна — дальше ответ правилами),
-        `catalog_hits` (найдено в каталоге по смыслу реплики), `quiz_question` / `quiz_result` (мини-тест), `role_comparison` (сравнение ролей), `vacancy_analysis` (разбор вставленной вакансии), `assistant_message`, `profile_update` ({changes, completeness, missing}), `state` ({state, suggestions}),
+        `catalog_hits` (найдено в каталоге по смыслу реплики), `quiz_question` / `quiz_result` (мини-тест), `role_comparison` (сравнение ролей), `vacancy_analysis` (разбор вставленной вакансии), `resume_import` (резюме перенесено в профиль), `assistant_message`, `profile_update` ({changes, completeness, missing}), `state` ({state, suggestions}),
         `done` (TurnResult) или `error`.
       requestBody: { content: { application/json: { schema: { type: object, properties: { text: { type: string } } } } } }
       responses: { '200': { description: text/event-stream } }
@@ -619,6 +750,147 @@ paths:
   /api/v1/admin/students/{id}:
     parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
     get: { tags: [admin], responses: { '200': { description: Карточка студента для консультанта } } }
+  /api/v1/trajectories/{id}/rebuild:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    post:
+      tags: [trajectories]
+      summary: Перестроить траекторию
+      description: |-
+        Пересобирает оставшуюся часть плана от текущего состояния студента: уровни навыков уже учитывают
+        пройденные курсы, начатые шаги идут первыми, пройденные остаются историей, сроки считаются заново от
+        сегодняшнего дня. Можно сменить нагрузку (сохраняется в профиль) или цель (role_id). Старая версия
+        уходит в архив со ссылкой replaced_by. Тело запроса необязательно.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                weekly_hours: { type: integer, minimum: 1, maximum: 60 }
+                role_id: { type: string, description: 'Новая цель; пройденное сохраняется' }
+                reason: { type: string, enum: [behind, less_time, more_time, change_role, progress] }
+      responses:
+        '200': { description: Новая версия, content: { application/json: { schema: { $ref: '#/components/schemas/RebuildResult' } } } }
+        '400': { description: Неверные параметры или роль удалена из каталога }
+        '409': { description: Траектория уже в архиве — перестраивать нужно актуальную версию }
+  /api/v1/events/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    get:
+      tags: [events]
+      summary: Места и моя запись
+      responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/EventAvailability' } } } } }
+  /api/v1/events/{id}/registration:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    post:
+      tags: [events]
+      summary: Записаться на мероприятие
+      description: |-
+        При свободных местах — запись (201), иначе — лист ожидания (202, в ответе position). Повтор идемпотентен.
+        Если мероприятие — шаг траектории, шаг переходит в in_progress.
+      responses:
+        '201': { description: Записан, content: { application/json: { schema: { $ref: '#/components/schemas/EventRegistration' } } } }
+        '202': { description: В листе ожидания, content: { application/json: { schema: { $ref: '#/components/schemas/EventRegistration' } } } }
+        '400': { description: Мероприятие уже началось }
+    delete:
+      tags: [events]
+      summary: Отменить запись
+      description: Освободившееся место получает первый из листа ожидания вместе с уведомлением event_seat.
+      responses: { '204': { description: Отменено }, '404': { description: Действующей записи нет } }
+  /api/v1/me/events:
+    get:
+      tags: [events]
+      summary: Мои записи на мероприятия
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { registrations: { type: array, items: { $ref: '#/components/schemas/EventRegistration' } } } } } } } }
+  /api/v1/admin/events/{id}/registrations:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    get:
+      tags: [admin]
+      summary: Участники и лист ожидания (куратор)
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { registrations: { type: array, items: { $ref: '#/components/schemas/EventRegistration' } } } } } } } }
+  /api/v1/admin/events/{id}/attendance:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    post:
+      tags: [admin]
+      summary: Отметить посещение (куратор)
+      description: attended=true закрывает шаг траектории студента и добавляет мероприятие в его портфолио.
+      requestBody: { content: { application/json: { schema: { type: object, required: [user_id, attended], properties: { user_id: { type: string }, attended: { type: boolean } } } } } }
+      responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/EventRegistration' } } } }, '404': { description: Нет записи } }
+  /api/v1/notifications:
+    get:
+      tags: [notifications]
+      summary: Уведомления
+      parameters:
+        - { name: unread, in: query, schema: { type: boolean } }
+        - { name: limit, in: query, schema: { type: integer, maximum: 100 } }
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { notifications: { type: array, items: { $ref: '#/components/schemas/Notification' } }, unread: { type: integer } } } } } } }
+  /api/v1/notifications/read:
+    post:
+      tags: [notifications]
+      summary: Отметить прочитанными
+      requestBody: { content: { application/json: { schema: { type: object, properties: { ids: { type: array, items: { type: string }, description: 'Пусто — все' } } } } } }
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { marked: { type: integer } } } } } } }
+  /api/v1/me/digest:
+    get:
+      tags: [notifications]
+      summary: План на неделю
+      description: Шаги принятых траекторий на эту неделю, мероприятия ближайших 7 дней (свои и рекомендованные), новые вакансии под профиль.
+      responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Digest' } } } } }
+  /api/v1/admin/notifications/run:
+    post:
+      tags: [admin]
+      summary: Запустить планировщик уведомлений вручную (админ)
+      parameters: [{ name: digest, in: query, schema: { type: string, enum: ['1'] }, description: 'Собрать дайджест вне понедельника' }]
+      responses: { '200': { description: Сколько уведомлений создано } }
+  /api/v1/portfolio:
+    get:
+      tags: [portfolio]
+      summary: Портфолио
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: '#/components/schemas/PortfolioItem' } } } } } } } }
+    post:
+      tags: [portfolio]
+      summary: Добавить запись
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/PortfolioInput' } } } }
+      responses: { '201': { description: Создано, content: { application/json: { schema: { $ref: '#/components/schemas/PortfolioItem' } } } }, '400': { description: Нет title, неверный kind или url } }
+  /api/v1/portfolio/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    patch:
+      tags: [portfolio]
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/PortfolioInput' } } } }
+      responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/PortfolioItem' } } } }, '404': { description: Нет записи } }
+    delete:
+      tags: [portfolio]
+      responses: { '204': { description: Удалено }, '404': { description: Нет записи } }
+  /api/v1/resume:
+    get:
+      tags: [portfolio]
+      summary: Резюме под целевую роль
+      description: |-
+        Роль: role_id, иначе роль принятой траектории, иначе лучшая по подбору. Навыки целевой роли идут первыми,
+        скрытые записи портфолио не попадают. Раздел «О себе» при доступной LLM пишет модель строго по фактам.
+      parameters:
+        - { name: role_id, in: query, schema: { type: string } }
+        - { name: format, in: query, schema: { type: string, enum: [json, md] }, description: 'md — файл resume.md' }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Resume' } }, text/markdown: { schema: { type: string } } } }
+        '400': { description: Неизвестная роль }
+  /api/v1/profile/resume-import:
+    post:
+      tags: [profile]
+      summary: Разбор резюме студента
+      description: |-
+        Находит в резюме навыки (с уровнем по формулировке), вуз, факультет, специальность, курс, город, опыт и проекты.
+        По умолчанию — предпросмотр без изменений. apply=true: новые навыки добавляются, заниженные повышаются
+        (уровни из резюме — самооценка, не выше 3), заполняются только пустые поля профиля, опыт дописывается,
+        проекты попадают в портфолио. Почта и телефон в LLM не отправляются. В чате резюме распознаётся отдельно
+        от вакансии и переносится в профиль так же.
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, required: [text], properties: { text: { type: string, description: '150–15000 символов' }, apply: { type: boolean } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ResumeImport' } } } }
+        '400': { description: Текст слишком короткий или это не резюме }
+        '429': { description: Превышен лимит запросов }
   /api/v1/admin/users:
     post: { tags: [admin], description: Только admin — создание кураторов, responses: { '201': { description: Создано } } }
   /api/v1/integrations/assessments:
