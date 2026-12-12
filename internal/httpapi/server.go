@@ -392,8 +392,11 @@ func writeError(w http.ResponseWriter, err error) {
 		status, msg = 400, err.Error()
 	case errors.Is(err, domain.ErrConflict):
 		status, msg = 409, err.Error()
+	case errors.Is(err, context.Canceled):
+		// клиент закрыл соединение, не дождавшись ответа: это не сбой сервера (код 499, как у nginx)
+		status, msg = 499, "client closed request"
 	case errors.Is(err, domain.ErrRateLimited):
-		status, msg = 429, "слишком много сообщений, подожди минуту"
+		status, msg = 429, "слишком много запросов — попробуйте через пару минут"
 		if s := err.Error(); s != domain.ErrRateLimited.Error() {
 			msg = strings.TrimPrefix(s, domain.ErrRateLimited.Error()+": ") // своё пояснение (например, лимит попыток проверки)
 		}

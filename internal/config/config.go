@@ -47,6 +47,8 @@ type EmbeddingsConfig struct {
 type LLMConfig struct {
 	// Provider: anthropic | openai | mock
 	Provider string
+	// MockDelay — пауза mock-модели между словами при потоковом ответе (имитация печати; 0 — для нагрузочных тестов)
+	MockDelay time.Duration
 
 	AnthropicModel        string
 	AnthropicChatEffort   string
@@ -99,6 +101,7 @@ func Load() Config {
 				"Если вам прямо сейчас очень тяжело или есть угроза жизни — позвоните 112 или на бесплатный телефон доверия 8-800-2000-122."),
 		LLM: LLMConfig{
 			Provider:              env("LLM_PROVIDER", "mock"),
+			MockDelay:             envDuration("MOCK_LLM_DELAY", 15*time.Millisecond),
 			AnthropicModel:        env("ANTHROPIC_MODEL", "claude-opus-5-5"),
 			AnthropicChatEffort:   env("ANTHROPIC_CHAT_EFFORT", "low"),
 			AnthropicPlanEffort:   env("ANTHROPIC_PLAN_EFFORT", "high"),

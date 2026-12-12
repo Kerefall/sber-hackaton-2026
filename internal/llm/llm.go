@@ -69,7 +69,9 @@ func New(cfg config.LLMConfig) (Provider, error) {
 	case "openai", "openai-compatible", "yandexgpt", "gigachat", "ollama":
 		return NewOpenAICompatible(cfg), nil
 	case "mock", "":
-		return NewMock(), nil
+		m := NewMock()
+		m.Delay = cfg.MockDelay
+		return m, nil
 	default:
 		return nil, fmt.Errorf("unknown LLM_PROVIDER %q", cfg.Provider)
 	}

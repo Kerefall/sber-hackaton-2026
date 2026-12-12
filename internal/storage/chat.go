@@ -183,12 +183,40 @@ func (s *Store) ListTrajectories(ctx context.Context, userID, status string) ([]
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	// шаги всех траекторий — одним запросом, а не по запросу на траекторию
+	ids := make([]string, len(out))
 	for i := range out {
-		if out[i].Steps, err = s.listSteps(ctx, out[i].ID); err != nil {
-			return nil, err
-		}
+		ids[i] = out[i].ID
+	}
+	steps, err := s.listStepsFor(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Steps = steps[out[i].ID]
 	}
 	return out, nil
+}
+
+func (s *Store) listStepsFor(ctx context.Context, trajIDs []string) (map[string][]domain.TrajectoryStep, error) {
+	out := make(map[string][]domain.TrajectoryStep, len(trajIDs))
+	if len(trajIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id, trajectory_id, ord, kind, ref_id, title, description, skills, week_from, week_to,
+		status, completed_at FROM trajectory_steps WHERE trajectory_id = ANY($1::uuid[]) ORDER BY trajectory_id, ord`, trajIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		st, err := scanStep(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[st.TrajectoryID] = append(out[st.TrajectoryID], *st)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) listSteps(ctx context.Context, trajID string) ([]domain.TrajectoryStep, error) {
