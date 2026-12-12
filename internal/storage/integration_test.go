@@ -1035,3 +1035,69 @@ func TestIntegrationRatings(t *testing.T) {
 		}
 	}
 }
+
+func TestIntegrationOutcomes(t *testing.T) {
+	s, ctx := needDB(t)
+	u1, u2 := newUser(t, s, ctx), newUser(t, s, ctx)
+	var roleID string
+	if err := s.pool.QueryRow(ctx, `INSERT INTO job_roles(title, area, description, day_in_life, skills, tags, values, salary_from, salary_to, outlook, entry_level)
+		VALUES ('Роль для итогов', 'x', '', '', '[]', '[]', '[]', 0, 0, '', '') RETURNING id`).Scan(&roleID); err != nil {
+		t.Fatal(err)
+	}
+	// оба приняли траекторию к роли, итог есть только у первого
+	var trID string
+	for _, u := range []string{u1, u2} {
+		tr := plan(u, "План", "proposed")
+		tr.RoleID = roleID
+		if err := s.SaveTrajectory(ctx, &tr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.pool.Exec(ctx, `UPDATE trajectories SET status = 'active', started_at = now() - interval '30 days' WHERE id = $1`, tr.ID); err != nil {
+			t.Fatal(err)
+		}
+		if u == u1 {
+			trID = tr.ID
+		}
+	}
+	o := &Outcome{UserID: u1, Kind: "internship", Company: "Альфа", Title: "Стажёр", RoleID: roleID, TrajectoryID: trID,
+		HappenedOn: time.Now().AddDate(0, 0, -2)}
+	if err := s.AddOutcome(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	if o.ID == "" || o.RoleID != roleID {
+		t.Fatalf("итог не сохранён: %+v", o)
+	}
+	if err := s.AddOutcome(ctx, &Outcome{UserID: u1, Kind: "promotion", HappenedOn: time.Now()}); err == nil {
+		t.Fatal("неизвестный вид итога не должен сохраниться")
+	}
+	if err := s.DeleteOutcome(ctx, u2, o.ID); err != domain.ErrNotFound {
+		t.Fatalf("чужой итог удалять нельзя: %v", err)
+	}
+	list, err := s.ListOutcomes(ctx, u1)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("список: %v %v", list, err)
+	}
+
+	_, roles, err := s.OutcomeStats(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got *OutcomeRoleStat
+	for i := range roles {
+		if roles[i].RoleID == roleID {
+			got = &roles[i]
+		}
+	}
+	if got == nil || got.Accepted != 2 || got.WithOutcome != 1 || got.SameRole != 1 || got.MedianDays == nil || *got.MedianDays < 25 {
+		t.Fatalf("аналитика по роли: %+v", got)
+	}
+
+	// итог убирает сигналы «пропал» у трудоустроенного
+	facts, err := s.RiskFacts(ctx, u1)
+	if err != nil || len(facts) != 1 || !facts[0].HasJob {
+		t.Fatalf("HasJob: %+v %v", facts, err)
+	}
+	if err := s.DeleteOutcome(ctx, u1, o.ID); err != nil {
+		t.Fatal(err)
+	}
+}

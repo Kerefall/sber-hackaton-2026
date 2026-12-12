@@ -22,6 +22,7 @@ var (
 	ExperimentExposures = Default.Counter("pulse_experiment_exposures_total", "Ответы и траектории, полученные в варианте A/B-эксперимента.", "experiment", "variant")
 	Interviews          = Default.Counter("pulse_interviews_total", "Тренировочные собеседования (started|finished).", "event")
 	InterviewAnswers    = Default.Counter("pulse_interview_answers_total", "Разобранные ответы тренажёра по баллу и источнику разбора.", "score", "source")
+	Outcomes            = Default.Counter("pulse_outcomes_total", "Итоги студентов по виду (interview|internship|offer|job).", "kind")
 	AccountActions      = Default.Counter("pulse_account_actions_total", "Выгрузка и удаление своих данных (export|delete).", "action")
 	TelegramMessages    = Default.Counter("pulse_telegram_messages_total", "Доставка уведомлений в Telegram (sent|failed|blocked).", "result")
 	TelegramLinks       = Default.Counter("pulse_telegram_links_total", "Привязка Telegram (linked|expired|unlinked).", "event")

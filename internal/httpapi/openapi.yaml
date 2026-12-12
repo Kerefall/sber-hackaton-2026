@@ -23,6 +23,7 @@ tags:
   - name: portfolio
   - name: skills
   - name: interview
+  - name: outcomes
   - name: admin
   - name: integrations
 components:
@@ -885,6 +886,42 @@ paths:
       tags: [admin]
       description: 'По вариантам: показы, доля лайков, продолжение диалога, принятые траектории, средняя длина; доверительные интервалы Уилсона, z-тест и вывод словами.'
       responses: { '200': { description: Результаты } }
+  /api/v1/outcomes:
+    get:
+      tags: [outcomes]
+      description: Мои итоги — приглашения, стажировки, офферы, работа.
+      responses: { '200': { description: Список } }
+    post:
+      tags: [outcomes]
+      description: 'Сообщить о результате. Вакансия платформы подставляет компанию, должность и роль. Без trajectory_id итог привязывается к активной траектории. Стажировка и работа попадают в портфолио и резюме.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind]
+              properties:
+                kind: { type: string, enum: [interview, internship, offer, job] }
+                company: { type: string, maxLength: 200 }
+                title: { type: string, maxLength: 200 }
+                role_id: { type: string }
+                vacancy_id: { type: string }
+                trajectory_id: { type: string }
+                happened_on: { type: string, format: date, description: 'По умолчанию сегодня; не в будущем' }
+                note: { type: string, maxLength: 2000 }
+      responses:
+        '201': { description: 'outcome, added_to_portfolio, message' }
+        '400': { description: Ошибка в данных }
+        '404': { description: 'Вакансия, роль или траектория не найдены' }
+  /api/v1/outcomes/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+    delete: { tags: [outcomes], responses: { '204': { description: Удалено }, '404': { description: Не найдено } } }
+  /api/v1/admin/analytics/outcomes:
+    get:
+      tags: [admin]
+      description: 'Какие траектории приводят к результату: по видам итогов и по ролям (приняли план, получили стажировку/оффер/работу, в той же роли, медиана дней до итога, сколько шагов успели сделать).'
+      responses: { '200': { description: Аналитика } }
   /api/v1/admin/catalog/{kind}:
     parameters: [{ name: kind, in: path, required: true, schema: { type: string, enum: [skills, roles, courses, events, vacancies] } }]
     post: { tags: [admin], description: 'Куратор/админ', responses: { '201': { description: 'Создано; unknown_skills — навыки вне справочника' } } }

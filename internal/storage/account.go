@@ -32,6 +32,7 @@ var exportQueries = []struct{ key, sql string }{
 	{"telegram", `SELECT username, kinds, linked_at FROM telegram_links WHERE user_id = $1`},
 	{"calendar_feed", `SELECT created_at FROM calendar_feeds WHERE user_id = $1`},
 	{"interviews", `SELECT role_title, questions, answers, status, summary, created_at, finished_at FROM interviews WHERE user_id = $1 ORDER BY created_at`},
+	{"outcomes", `SELECT kind, company, title, role_id, vacancy_id, trajectory_id, via_platform, happened_on, note, created_at FROM outcomes WHERE user_id = $1 ORDER BY happened_on`},
 	{"llm_usage", `SELECT purpose, model, input_tokens, output_tokens, ok, created_at FROM llm_usage WHERE user_id = $1 ORDER BY created_at`},
 }
 

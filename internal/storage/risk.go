@@ -24,6 +24,7 @@ type RiskFacts struct {
 	OpenFlags      int
 	FlagCategories []string
 	LastInterview  *float64 // балл последнего завершённого собеседования
+	HasJob         bool     // за 90 дней сообщил о стажировке, оффере или работе
 	AckedAt        *time.Time
 	AckedBy        string
 	AckNote        string
@@ -47,25 +48,27 @@ chk AS (SELECT user_id, max(started_at) AS last FROM skill_check_attempts GROUP 
 iv AS (SELECT DISTINCT ON (user_id) user_id, created_at AS last,
         CASE WHEN status = 'finished' THEN (summary->>'score')::float8 END AS score
         FROM interviews ORDER BY user_id, created_at DESC),
+oc AS (SELECT user_id, max(created_at) AS last,
+        bool_or(kind IN ('internship', 'offer', 'job') AND happened_on > current_date - 90) AS job FROM outcomes GROUP BY user_id),
 fl AS (SELECT user_id, count(*) AS n, array_agg(DISTINCT category) AS cats FROM safety_flags WHERE NOT resolved GROUP BY user_id)
 SELECT st.id, st.full_name, st.email, st.created_at,
-       greatest(st.created_at, msg.last, steps.last, reg.last, chk.last, iv.last),
+       greatest(st.created_at, msg.last, steps.last, reg.last, chk.last, iv.last, oc.last),
        coalesce(msg.n, 0),
        EXISTS (SELECT 1 FROM student_profiles p WHERE p.user_id = st.id AND p.completeness >= 0.5),
        coalesce(traj.active, 0), coalesce(traj.ever, false), coalesce(reg.no_show, 0),
-       coalesce(fl.n, 0), coalesce(fl.cats, '{}'), iv.score,
+       coalesce(fl.n, 0), coalesce(fl.cats, '{}'), iv.score, coalesce(oc.job, false),
        ra.acked_at, coalesce(ab.full_name, ''), coalesce(ra.note, ''), coalesce(ra.signals, '{}')
 FROM st
 LEFT JOIN msg ON msg.user_id = st.id LEFT JOIN steps ON steps.user_id = st.id LEFT JOIN traj ON traj.user_id = st.id
 LEFT JOIN reg ON reg.user_id = st.id LEFT JOIN chk ON chk.user_id = st.id LEFT JOIN iv ON iv.user_id = st.id
-LEFT JOIN fl ON fl.user_id = st.id LEFT JOIN risk_acks ra ON ra.user_id = st.id LEFT JOIN users ab ON ab.id = ra.acked_by`, userID)
+LEFT JOIN oc ON oc.user_id = st.id LEFT JOIN fl ON fl.user_id = st.id LEFT JOIN risk_acks ra ON ra.user_id = st.id LEFT JOIN users ab ON ab.id = ra.acked_by`, userID)
 	if err != nil {
 		return nil, mapErr(err)
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (RiskFacts, error) {
 		var f RiskFacts
 		err := r.Scan(&f.UserID, &f.Name, &f.Email, &f.RegisteredAt, &f.LastActivity, &f.UserMessages, &f.ProfileFilled,
-			&f.ActiveTraj, &f.EverAccepted, &f.NoShows60d, &f.OpenFlags, &f.FlagCategories, &f.LastInterview,
+			&f.ActiveTraj, &f.EverAccepted, &f.NoShows60d, &f.OpenFlags, &f.FlagCategories, &f.LastInterview, &f.HasJob,
 			&f.AckedAt, &f.AckedBy, &f.AckNote, &f.AckSignals)
 		return f, err
 	})

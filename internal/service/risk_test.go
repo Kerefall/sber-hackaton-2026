@@ -38,6 +38,8 @@ func TestAssessRisk(t *testing.T) {
 		{"две недели тишины", func(f *storage.RiskFacts) { f.LastActivity = days(15) }, nil, RiskMedium, []string{"inactive"}},
 		{"план принят и не начат", func(f *storage.RiskFacts) {}, plan(false), RiskHigh, []string{"behind", "stalled"}},
 		{"тревожные сообщения", func(f *storage.RiskFacts) { f.OpenFlags, f.FlagCategories = 1, []string{"self_harm"} }, nil, RiskHigh, []string{"distress"}},
+		{"нашёл работу — пропуски не тревожат", func(f *storage.RiskFacts) { f.LastActivity, f.HasJob = days(35), true }, plan(false), "", nil},
+		{"нашёл работу, но тревожные сообщения", func(f *storage.RiskFacts) { f.HasJob, f.OpenFlags = true, 1 }, nil, RiskHigh, []string{"distress"}},
 		{"пропускает мероприятия", func(f *storage.RiskFacts) { f.NoShows60d = 2 }, nil, RiskMedium, []string{"no_show"}},
 		{"не выбрал план", func(f *storage.RiskFacts) {
 			f.ActiveTraj, f.EverAccepted, f.UserMessages, f.LastActivity = 0, false, 5, days(10)

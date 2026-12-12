@@ -177,7 +177,11 @@ func assessRisk(f storage.RiskFacts, trajs []domain.Trajectory, now time.Time) S
 		add("distress", RiskHigh, "Тревожные сообщения в чате",
 			fmt.Sprintf("Открытых флагов безопасности: %d (%s). Их нужно разобрать в первую очередь.", f.OpenFlags, strings.Join(f.FlagCategories, ", ")), 100)
 	}
-	if f.ActiveTraj > 0 {
+	// Нашёл стажировку или работу — пропуски и отставание от учебного плана не тревожный знак.
+	if f.HasJob {
+		trajs = nil
+	}
+	if f.ActiveTraj > 0 && !f.HasJob {
 		switch {
 		case idle >= 30:
 			add("inactive", RiskHigh, fmt.Sprintf("Не заходит %d дней", idle), "Есть активный план, но больше месяца ни одного действия на платформе.", 60)
@@ -208,7 +212,7 @@ func assessRisk(f storage.RiskFacts, trajs []domain.Trajectory, now time.Time) S
 	if f.NoShows60d >= 2 {
 		add("no_show", RiskMedium, fmt.Sprintf("Не пришёл на %d мероприятия", f.NoShows60d), "Записывается, но не приходит — возможно, мешают нагрузка или расписание.", 20)
 	}
-	if !f.EverAccepted && f.UserMessages >= 3 && idle >= 7 && now.Sub(f.RegisteredAt) >= 7*24*time.Hour {
+	if !f.EverAccepted && !f.HasJob && f.UserMessages >= 3 && idle >= 7 && now.Sub(f.RegisteredAt) >= 7*24*time.Hour {
 		add("no_plan", RiskLow, "Так и не выбрал траекторию", "Общался с ассистентом, но план не принял — возможно, не может определиться.", 15)
 	}
 	if f.LastInterview != nil && *f.LastInterview < 2.5 {

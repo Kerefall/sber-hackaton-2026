@@ -157,6 +157,7 @@ type TurnResult struct {
 	Vacancy          *VacancyAnalysis         `json:"vacancy,omitempty"`     // разбор вставленной вакансии
 	ResumeImport     *ResumeImport            `json:"resume_import,omitempty"`
 	SkillChecks      []SkillCheckInfo         `json:"skill_checks,omitempty"` // предложение подтвердить навык задачами
+	Outcome          *OutcomeHint             `json:"outcome,omitempty"`      // студент рассказал о стажировке, оффере, работе
 }
 
 // SendMessage обрабатывает реплику студента: ответ ассистента (потоково) + параллельное
@@ -332,6 +333,17 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 	if rimp != nil {
 		fallback, askedKey = rimp.Summary+"\n\nПересобрать подбор ролей и траектории с учётом резюме?", ""
 	}
+	// «Меня взяли на стажировку!» — поздравить и предложить записать результат.
+	var outcome *OutcomeHint
+	rejected := false
+	if cs.Mode == domain.ModeExplore && safety == "none" && !isVacancy && !isResume && !wantsCheck {
+		if outcome = detectOutcome(text); outcome != nil {
+			fallback, askedKey = outcomeHintText(outcome), ""
+			em.Event("outcome_offer", outcome)
+		} else if rejected = detectRejection(text); rejected {
+			fallback, askedKey = rejectionReply, ""
+		}
+	}
 	var reply string
 	var arm *ExperimentArm
 	meta := map[string]any{"provider": s.llm.Name()}
@@ -355,6 +367,12 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 		}
 		if checkOffered {
 			req.SystemDynamic += skillCheckBlock(checks)
+		}
+		if outcome != nil {
+			req.SystemDynamic += outcomeBlock(outcome)
+		}
+		if rejected {
+			req.SystemDynamic += rejectionBlock
 		}
 		req.Fallback = fallback
 		req.UserID = userID
@@ -444,6 +462,7 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 		UserMessage: userMsg, AssistantMessage: asstMsg, ProfileChanges: changes, Completeness: p.Completeness,
 		State: cs.State, Suggestions: s.suggestions(cat, cs, finalRanked, hasSoftTest(assessments)), Safety: ex.Safety,
 		CatalogHits: toCatalogHits(retrieved), Comparison: cmp, Vacancy: vac, ResumeImport: rimp, SkillChecks: checks,
+		Outcome: outcome,
 	}
 	if checkOffered && ex.Safety == "none" {
 		res.Suggestions = []string{"Какие роли мне подходят?", "Собери мне траектории"}
@@ -462,6 +481,15 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 		res.Suggestions = []string{"Собери мне траектории", "Мне важнее интерес, чем деньги"}
 		if len(cmp.Roles) > 0 {
 			res.Suggestions = append(res.Suggestions, "Как выглядит день: "+strings.ToLower(cmp.Roles[0].Title)+"?")
+		}
+	}
+	if rejected && ex.Safety == "none" {
+		res.Suggestions = []string{"Давай порепетируем собеседование", "Что подтянуть, чтобы взяли?"}
+	}
+	if outcome != nil && ex.Safety == "none" {
+		res.Suggestions = []string{"Записать результат"}
+		if outcome.Kind == "interview" {
+			res.Suggestions = append(res.Suggestions, "Давай порепетируем собеседование")
 		}
 	}
 	if ex.Safety != "none" {
