@@ -290,6 +290,9 @@ func pickCourses(cat *Catalog, gaps []domain.SkillGap, prefFormat string, prefs 
 			u *= relevantGain / totalGain
 			u /= 1 + float64(c.DurationHours)/60
 			if prefFormat != "" && prefFormat != "any" && c.Format != prefFormat && c.Format != "hybrid" {
+				if prefFormat == "online" {
+					continue // очный курс студенту, который может только онлайн, не подходит
+				}
 				u *= 0.6
 			}
 			u *= cat.Rating("course", c.ID).factor()
@@ -320,7 +323,13 @@ func pickCourses(cat *Catalog, gaps []domain.SkillGap, prefFormat string, prefs 
 
 // PickEvents — ближайшие мероприятия с экспертами по роли или по навыкам-разрывам.
 // Мероприятия с личным дизлайком пропускаются, общий рейтинг сдвигает порядок.
-func PickEvents(cat *Catalog, roleID string, gaps []domain.SkillGap, horizon time.Duration, limit int, prefs *Prefs) []*domain.Event {
+// Если студент учится только онлайн, очные мероприятия не предлагаются.
+func PickEvents(cat *Catalog, roleID string, gaps []domain.SkillGap, horizon time.Duration, limit int, p *domain.StudentProfile) []*domain.Event {
+	var prefs *Prefs
+	onlineOnly := false
+	if p != nil {
+		prefs, onlineOnly = p.Ratings, p.PreferFormat == "online"
+	}
 	gapSet := map[string]bool{}
 	for _, g := range gaps {
 		gapSet[g.Skill] = true
@@ -334,7 +343,7 @@ func PickEvents(cat *Catalog, roleID string, gaps []domain.SkillGap, horizon tim
 	for i := range cat.Events {
 		e := &cat.Events[i]
 		mine := itemSign(prefs, "event", e.ID)
-		if e.StartsAt.After(deadline) || mine < 0 {
+		if e.StartsAt.After(deadline) || mine < 0 || (onlineOnly && e.Format == "offline") {
 			continue
 		}
 		s := 0.0

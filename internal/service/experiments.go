@@ -40,8 +40,11 @@ type expCache struct {
 func (s *Service) runningExperiments(ctx context.Context) map[string]*storage.Experiment {
 	s.exps.mu.Lock()
 	defer s.exps.mu.Unlock()
-	if s.exps.running != nil && time.Since(s.exps.at) < 30*time.Second {
+	if s.exps.running != nil && (s.store == nil || time.Since(s.exps.at) < 30*time.Second) {
 		return s.exps.running
+	}
+	if s.store == nil {
+		return map[string]*storage.Experiment{}
 	}
 	list, err := s.store.ListExperiments(ctx, "running")
 	if err != nil {

@@ -226,7 +226,7 @@ func rebuildPlan(cat *matching.Catalog, p *domain.StudentProfile, skills map[str
 	cand := matching.Candidate{
 		Pick:      pick,
 		Courses:   courses,
-		Events:    matching.PickEvents(cat, m.RoleID, m.Gaps, 120*24*time.Hour, 2, p.Ratings),
+		Events:    matching.PickEvents(cat, m.RoleID, m.Gaps, 120*24*time.Hour, 2, p),
 		Vacancies: matching.PickVacancies(cat, m.RoleID, skills, p, 2),
 	}
 	fresh := matching.RuleBasedPlan(cat, cand, p)

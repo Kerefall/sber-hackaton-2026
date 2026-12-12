@@ -59,7 +59,7 @@ func TestPersonalItemRatings(t *testing.T) {
 			t.Fatal("курс с дизлайком предложен снова")
 		}
 	}
-	if evs := PickEvents(c, "r1", nil, 30*24*3600e9, 3, &domain.RatingPrefs{Events: map[string]int{"e1": -1}}); len(evs) != 0 {
+	if evs := PickEvents(c, "r1", nil, 30*24*3600e9, 3, &domain.StudentProfile{Ratings: &domain.RatingPrefs{Events: map[string]int{"e1": -1}}}); len(evs) != 0 {
 		t.Fatalf("мероприятие с дизлайком предложено: %v", evs)
 	}
 	pv := &domain.StudentProfile{Ratings: &domain.RatingPrefs{Vacancies: map[string]int{"v1": -1}}}
@@ -92,5 +92,23 @@ func TestSharedCourseRatings(t *testing.T) {
 	}
 	if f := (Rating{Likes: 100, Dislikes: 0}).factor(); f > 1.3 {
 		t.Fatalf("общий рейтинг ограничен: %v", f)
+	}
+}
+
+func TestOnlineOnlyExcludesOffline(t *testing.T) {
+	c := testCatalog()
+	c.Events = append(c.Events, domain.Event{ID: "e3", Title: "Очный митап", StartsAt: c.Events[0].StartsAt, RoleIDs: []string{"r1"}, Format: "offline"})
+	gaps := []domain.SkillGap{{Skill: "figma", Current: 0, Required: 3, Weight: 1}}
+	online := &domain.StudentProfile{PreferFormat: "online"}
+	if recs := PickCoursesFor(c, gaps, online, 3); len(recs) != 0 {
+		t.Fatalf("очный курс Figma предложен студенту «только онлайн»: %+v", recs)
+	}
+	if recs := PickCoursesFor(c, gaps, &domain.StudentProfile{PreferFormat: "any"}, 3); len(recs) != 1 {
+		t.Fatal("без ограничения очный курс доступен")
+	}
+	for _, e := range PickEvents(c, "r1", nil, 30*24*3600e9, 5, online) {
+		if e.Format == "offline" {
+			t.Fatal("очное мероприятие предложено студенту «только онлайн»")
+		}
 	}
 }

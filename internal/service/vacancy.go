@@ -243,7 +243,7 @@ func (s *Service) buildVacancyAnalysis(ctx context.Context, cat *matching.Catalo
 
 	if r := s.vacancyRole(ctx, cat, pv, text); r != nil {
 		a.Role = r
-		for _, e := range matching.PickEvents(cat, r.RoleID, gaps, 60*24*time.Hour, 2, p.Ratings) {
+		for _, e := range matching.PickEvents(cat, r.RoleID, gaps, 60*24*time.Hour, 2, p) {
 			at := e.StartsAt
 			a.Events = append(a.Events, CompareRef{ID: e.ID, Title: e.Title, Subtitle: e.ExpertName, StartsAt: &at})
 		}

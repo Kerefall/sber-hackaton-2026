@@ -237,7 +237,7 @@ func buildComparison(cat *matching.Catalog, p *domain.StudentProfile, skills map
 		for _, v := range matching.PickVacancies(cat, id, skills, p, 2) {
 			col.TopVacancies = append(col.TopVacancies, CompareRef{ID: v.ID, Title: v.Title, Subtitle: v.Company})
 		}
-		for _, e := range matching.PickEvents(cat, id, m.Gaps, 60*24*time.Hour, 2, p.Ratings) {
+		for _, e := range matching.PickEvents(cat, id, m.Gaps, 60*24*time.Hour, 2, p) {
 			at := e.StartsAt
 			col.Events = append(col.Events, CompareRef{ID: e.ID, Title: e.Title, Subtitle: e.ExpertName, StartsAt: &at})
 		}

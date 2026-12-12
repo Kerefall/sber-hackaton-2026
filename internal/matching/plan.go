@@ -3,6 +3,7 @@ package matching
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -26,7 +27,7 @@ func BuildCandidates(cat *Catalog, p *domain.StudentProfile, skills map[string]f
 		out = append(out, Candidate{
 			Pick:      pk,
 			Courses:   PickCoursesFor(cat, pk.Gaps, p, 4),
-			Events:    PickEvents(cat, pk.RoleID, pk.Gaps, 120*24*time.Hour, 2, p.Ratings),
+			Events:    PickEvents(cat, pk.RoleID, pk.Gaps, 120*24*time.Hour, 2, p),
 			Vacancies: PickVacancies(cat, pk.RoleID, skills, p, 2),
 		})
 	}
@@ -123,6 +124,11 @@ func RuleBasedPlan(cat *Catalog, c Candidate, p *domain.StudentProfile) domain.T
 			Description: fmt.Sprintf("Откликнуться: твой профиль уже покрывает ~%d%% требований.", int(math.Min(v.Coverage, 1)*100)),
 			WeekFrom:    week, WeekTo: week + 1,
 		})
+	}
+	// мероприятия привязаны к датам и могут оказаться позже курсов — показываем шаги в порядке недель
+	sort.SliceStable(t.Steps, func(i, j int) bool { return t.Steps[i].WeekFrom < t.Steps[j].WeekFrom })
+	for i := range t.Steps {
+		t.Steps[i].Order = i + 1
 	}
 	return t
 }
