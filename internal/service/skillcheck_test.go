@@ -21,6 +21,8 @@ func TestSkillCheckRequest(t *testing.T) {
 		{"Давай тест по Python", "python", true},
 		{"Хочу подтвердить свои навыки", "", true},
 		{"проверь мой уровень", "", true},
+		{"Проверь, как я знаю SQL", "sql", true},
+		{"проверь мои знания", "", true},
 		{"давай тест", "", false},                       // это мини-тест soft skills
 		{"хочу подтвердить soft skills", "", false},     // тоже
 		{"не надо проверять мой sql", "", false},        // отказ

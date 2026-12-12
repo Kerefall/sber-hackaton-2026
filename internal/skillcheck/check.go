@@ -54,8 +54,9 @@ var (
 )
 
 func init() {
-	for i := range bank {
-		q := &bank[i]
+	all := append(append([]Question(nil), bank...), bankMore...)
+	for i := range all {
+		q := &all[i]
 		if _, dup := byID[q.ID]; dup {
 			panic("skillcheck: duplicate question " + q.ID)
 		}

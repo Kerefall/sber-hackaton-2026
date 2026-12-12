@@ -6,7 +6,8 @@ import (
 )
 
 func TestBankIsComplete(t *testing.T) {
-	want := []string{"english", "excel", "git", "linux", "python", "sql", "statistics", "testing"}
+	want := []string{"business_analysis", "data_viz", "english", "excel", "git", "javascript", "linux", "marketing_analytics",
+		"project_management", "python", "sql", "statistics", "testing", "ux_research"}
 	got := Skills()
 	if len(got) != len(want) {
 		t.Fatalf("навыки %v", got)
@@ -16,7 +17,10 @@ func TestBankIsComplete(t *testing.T) {
 			t.Fatalf("навыки %v, ожидали %v", got, want)
 		}
 	}
-	for _, q := range bank {
+	for _, q := range append(append([]Question(nil), bank...), bankMore...) {
+		if q.Skill+"-" != q.ID[:len(q.Skill)+1] {
+			t.Errorf("%s: id должен начинаться с навыка %s", q.ID, q.Skill)
+		}
 		if len(q.Options) != 4 || q.Text == "" || q.Explain == "" || q.Topic == "" {
 			t.Errorf("%s: нужно 4 варианта, текст, тема и пояснение", q.ID)
 		}
