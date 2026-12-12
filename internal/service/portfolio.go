@@ -369,9 +369,10 @@ func hasEntry(list []ResumeEntry, title string) bool {
 
 func resumeSummary(p *domain.StudentProfile, r *Resume) string {
 	var parts []string
-	who := "Студент"
+	// без «студент/студентка»: пол из профиля не известен, формулировка нейтральная
+	who := "Учусь в вузе"
 	if p.CourseYear > 0 {
-		who = fmt.Sprintf("Студент %d курса", p.CourseYear)
+		who = fmt.Sprintf("Учусь на %d курсе", p.CourseYear)
 	}
 	if p.Specialty != "" {
 		who += " (" + p.Specialty + ")"

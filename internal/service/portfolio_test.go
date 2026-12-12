@@ -45,7 +45,7 @@ func TestBuildResume(t *testing.T) {
 	if len(r.Projects) != 1 || len(r.Courses) != 1 || len(r.Experience) != 1 {
 		t.Errorf("sections: %d projects, %d courses, %d exp", len(r.Projects), len(r.Courses), len(r.Experience))
 	}
-	if !strings.Contains(r.Summary, "Студент 3 курса (Прикладная информатика)") || !strings.Contains(r.Summary, "1 проект и 1 пройденный курс") {
+	if !strings.Contains(r.Summary, "Учусь на 3 курсе (Прикладная информатика)") || !strings.Contains(r.Summary, "1 проект и 1 пройденный курс") {
 		t.Errorf("summary: %s", r.Summary)
 	}
 	if len(r.Tips) == 0 || !strings.Contains(r.Tips[0], "нет ссылки") {

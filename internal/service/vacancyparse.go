@@ -72,6 +72,8 @@ var stopTerms = map[string]bool{
 	"http": true, "https": true, "com": true, "ru": true, "pdf": true, "cv": true, "dms": true, "vs": true, "etc": true, "b2b": true,
 	"b2c": true, "it-": true, "ms": true, "office.": true, "ok": true, "years": true, "year": true, "experience": true, "knowledge": true,
 	"skills": true, "requirements": true, "responsibilities": true, "nice": true, "have": true, "must": true, "will": true, "plus": true,
+	// уровни владения языком
+	"a1": true, "a2": true, "b1": true, "b2": true, "c1": true, "c2": true, "native": true, "upper-intermediate": true, "intermediate": true,
 	// слова из названий должностей
 	"data": true, "analyst": true, "developer": true, "engineer": true, "manager": true, "designer": true, "specialist": true,
 	"product": true, "project": true, "business": true, "marketing": true, "sales": true, "support": true, "assistant": true,

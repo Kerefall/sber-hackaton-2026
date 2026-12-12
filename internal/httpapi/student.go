@@ -211,3 +211,17 @@ func (s *Server) resume(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, res)
 }
+
+func (s *Server) importResume(w http.ResponseWriter, r *http.Request) {
+	var in service.ResumeImportInput
+	if err := decode(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	res, err := s.svc.ImportResume(r.Context(), claimsFrom(r).UserID, in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}

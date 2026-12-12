@@ -155,6 +155,7 @@ type TurnResult struct {
 	QuizResult       *QuizResultView          `json:"quiz_result,omitempty"` // итог мини-теста
 	Comparison       *RoleComparison          `json:"comparison,omitempty"`  // сравнение ролей, если студент о нём попросил
 	Vacancy          *VacancyAnalysis         `json:"vacancy,omitempty"`     // разбор вставленной вакансии
+	ResumeImport     *ResumeImport            `json:"resume_import,omitempty"`
 }
 
 // SendMessage обрабатывает реплику студента: ответ ассистента (потоково) + параллельное
@@ -199,8 +200,9 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 		return nil, err
 	}
 	safety := DetectSafety(text)
-	isVacancy := cs.Mode == domain.ModeExplore && cs.State.Quiz == nil && looksLikeVacancy(text)
-	if cs.Mode == domain.ModeExplore && (cs.State.Quiz != nil || (wantsQuiz(text) && !isVacancy)) {
+	isResume := cs.Mode == domain.ModeExplore && cs.State.Quiz == nil && looksLikeResume(text)
+	isVacancy := cs.Mode == domain.ModeExplore && cs.State.Quiz == nil && !isResume && looksLikeVacancy(text)
+	if cs.Mode == domain.ModeExplore && (cs.State.Quiz != nil || (wantsQuiz(text) && !isVacancy && !isResume)) {
 		if safety == "none" {
 			metrics.ChatTurns.Inc("quiz", "rules")
 			return s.quizTurn(ctx, cs, userMsg, cat, p, skills, assessments, text, em)
@@ -211,12 +213,13 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 	// Быстрые факты из текущей реплики учитываем сразу — чтобы ответ и подсказки
 	// опирались на только что сказанное (LLM-извлечение уточнит их после ответа).
 	heur := HeuristicExtract(cat, text)
-	if isVacancy {
-		// текст вакансии — не рассказ о себе: навыки и интересы из него в профиль не попадают
+	if isVacancy || isResume {
+		// текст вакансии — не рассказ о себе: навыки и интересы из него в профиль не попадают;
+		// резюме переносится в профиль отдельным разбором (с ограничением уровней самооценкой)
 		heur = Extraction{Safety: heur.Safety}
 	}
 	compareIDs, wantsCompare := compareRequest(cat, text)
-	wantsCompare = wantsCompare && !isVacancy
+	wantsCompare = wantsCompare && !isVacancy && !isResume
 	if wantsCompare {
 		// «сравни X и Y» — ещё не интерес к X и Y: в понравившиеся роли не записываем
 		heur.LikedRoles = nil
@@ -258,11 +261,29 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 		}
 	}
 
+	// Вставленное резюме: навыки, образование, опыт и проекты сразу переносятся в профиль и портфолио.
+	var rimp *ResumeImport
+	if isResume && safety == "none" {
+		pr := s.parseResume(ctx, cat, text, userID)
+		if len(pr.pr.Skills) > 0 || pr.pr.University != "" || len(pr.pr.Experience) > 0 || len(pr.pr.Projects) > 0 {
+			r := planResumeImport(cat, p, skills, pr.pr)
+			r.Source = pr.source
+			if err := s.applyResumeImport(ctx, userID, r); err != nil {
+				s.log.Warn("apply resume from chat", "err", err)
+			} else {
+				r.Applied = true
+				r.Summary = resumeImportSummary(r, true)
+				rimp = r
+				em.Event("resume_import", rimp)
+			}
+		}
+	}
+
 	// Извлечение фактов идёт параллельно с генерацией ответа.
-	// Для текста вакансии не нужно: в нём нет фактов о студенте.
+	// Для текста вакансии и резюме не нужно: их разбирают отдельно.
 	var ex Extraction
 	var wg sync.WaitGroup
-	if vac == nil {
+	if vac == nil && rimp == nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -284,6 +305,9 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 	if vac != nil {
 		fallback, askedKey = VacancyText(vac), ""
 	}
+	if rimp != nil {
+		fallback, askedKey = rimp.Summary+"\n\nПересобрать подбор ролей и траектории с учётом резюме?", ""
+	}
 	var reply string
 	meta := map[string]any{"provider": s.llm.Name()}
 
@@ -300,6 +324,9 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 		}
 		if vac != nil {
 			req.SystemDynamic += vacancyBlock(vac)
+		}
+		if rimp != nil {
+			req.SystemDynamic += resumeImportBlock(rimp)
 		}
 		req.Fallback = fallback
 		req.UserID = userID
@@ -333,6 +360,8 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 	switch {
 	case vac != nil:
 		turnKind = "vacancy"
+	case rimp != nil:
+		turnKind = "resume"
 	case cmp != nil:
 		turnKind = "compare"
 	}
@@ -379,7 +408,11 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 	res := &TurnResult{
 		UserMessage: userMsg, AssistantMessage: asstMsg, ProfileChanges: changes, Completeness: p.Completeness,
 		State: cs.State, Suggestions: s.suggestions(cat, cs, finalRanked, hasSoftTest(assessments)), Safety: ex.Safety,
-		CatalogHits: toCatalogHits(retrieved), Comparison: cmp, Vacancy: vac,
+		CatalogHits: toCatalogHits(retrieved), Comparison: cmp, Vacancy: vac, ResumeImport: rimp,
+	}
+	if rimp != nil && ex.Safety == "none" {
+		res.ProfileChanges = append(rimp.Changes, res.ProfileChanges...)
+		res.Suggestions = []string{"Собери мне траектории", "Какие роли мне подходят?", "Сравни подходящие мне роли"}
 	}
 	if vac != nil && ex.Safety == "none" {
 		res.Suggestions = []string{"Собери мне траектории", "Какие курсы начать первыми?"}

@@ -72,6 +72,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/profile/radar/{roleID}", auth(s.radar))
 	mux.Handle("GET /api/v1/profile/compare", auth(s.compareRoles))
 	mux.Handle("POST /api/v1/profile/vacancy-analysis", auth(s.analyzeVacancy))
+	mux.Handle("POST /api/v1/profile/resume-import", auth(s.importResume))
 
 	// --- каталог (чтение) ---
 	mux.Handle("GET /api/v1/catalog/skills", auth(s.listSkills))
