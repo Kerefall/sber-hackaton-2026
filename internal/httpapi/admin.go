@@ -1,7 +1,10 @@
 package httpapi
 
 import (
+	"fmt"
+	"io"
 	"net/http"
+	"strings"
 
 	"github.com/pulse/career-assistant/internal/domain"
 	"github.com/pulse/career-assistant/internal/service"
@@ -218,4 +221,50 @@ func (s *Server) analyticsRatings(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"items": res,
 		"scale": "-1 / 1 — не нравится / нравится; 2..5 — звёзды (2 — плохо, 3 — нейтрально, 4–5 — хорошо). Учитывается последняя оценка каждого студента."})
+}
+
+// importCSV принимает таблицу как тело запроса (text/csv) или как файл в multipart/form-data (поле file).
+func (s *Server) importCSV(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	r.Body = http.MaxBytesReader(w, r.Body, 5<<20)
+	var data []byte
+	var err error
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		if err = r.ParseMultipartForm(5 << 20); err == nil {
+			f, _, ferr := r.FormFile("file")
+			if ferr != nil {
+				writeError(w, fmt.Errorf("%w: в форме нет файла (поле file)", domain.ErrValidation))
+				return
+			}
+			defer f.Close()
+			data, err = io.ReadAll(f)
+		}
+		if k := r.FormValue("kind"); k != "" && q.Get("kind") == "" {
+			q.Set("kind", k)
+		}
+	} else {
+		data, err = io.ReadAll(r.Body)
+	}
+	if err != nil {
+		writeError(w, fmt.Errorf("%w: не удалось прочитать файл (не больше 5 МБ): %v", domain.ErrValidation, err))
+		return
+	}
+	rep, err := s.svc.ImportCSV(r.Context(), q.Get("kind"), data, q.Get("dry_run") == "true", q.Get("skip_invalid") == "true")
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, rep)
+}
+
+func (s *Server) csvTemplate(w http.ResponseWriter, r *http.Request) {
+	kind := r.URL.Query().Get("kind")
+	t, err := service.CSVTemplate(kind)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+kind+`.csv"`)
+	_, _ = w.Write([]byte(t))
 }

@@ -18,6 +18,7 @@ var (
 	EventSignups     = Default.Counter("pulse_event_signups_total", "Записи на мероприятия по результату (registered|waitlisted|cancelled|promoted).", "result")
 	SkillChecks      = Default.Counter("pulse_skill_checks_total", "Завершённые проверки навыков по навыку и подтверждённому уровню (0..4).", "skill", "level")
 	Feedback         = Default.Counter("pulse_feedback_total", "Оценки студентов по типу объекта и знаку.", "target", "sign")
+	CatalogCSV       = Default.Counter("pulse_catalog_csv_imports_total", "Загрузки каталога из CSV по виду.", "kind")
 	Interviews       = Default.Counter("pulse_interviews_total", "Тренировочные собеседования (started|finished).", "event")
 	InterviewAnswers = Default.Counter("pulse_interview_answers_total", "Разобранные ответы тренажёра по баллу и источнику разбора.", "score", "source")
 	AccountActions   = Default.Counter("pulse_account_actions_total", "Выгрузка и удаление своих данных (export|delete).", "action")

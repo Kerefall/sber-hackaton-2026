@@ -150,6 +150,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /api/v1/admin/catalog/{kind}/{id}", staff(s.upsertCatalog))
 	mux.Handle("DELETE /api/v1/admin/catalog/{kind}/{id}", staff(s.deleteCatalog))
 	mux.Handle("POST /api/v1/admin/import", staff(s.importCatalog))
+	mux.Handle("POST /api/v1/admin/import/csv", staff(s.importCSV))
+	mux.Handle("GET /api/v1/admin/import/csv/template", staff(s.csvTemplate))
 	mux.Handle("GET /api/v1/admin/semantic/status", staff(s.semanticStatus))
 	mux.Handle("POST /api/v1/admin/semantic/reindex", admin(s.semanticReindex))
 	mux.Handle("GET /api/v1/admin/analytics/overview", staff(s.analyticsOverview))

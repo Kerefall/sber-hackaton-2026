@@ -8,8 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pulse/career-assistant/internal/csvimport"
 	"github.com/pulse/career-assistant/internal/domain"
 	"github.com/pulse/career-assistant/internal/matching"
+	"github.com/pulse/career-assistant/internal/metrics"
 	"github.com/pulse/career-assistant/internal/semantic"
 )
 
@@ -464,3 +466,89 @@ func parseTime(v string) (time.Time, error) {
 	}
 	return time.Time{}, fmt.Errorf("bad time %q", v)
 }
+
+// CSVImportReport — итог загрузки таблицы.
+type CSVImportReport struct {
+	Kind      string               `json:"kind"`
+	DryRun    bool                 `json:"dry_run"`
+	Encoding  string               `json:"encoding"`
+	Delimiter string               `json:"delimiter"`
+	Columns   []string             `json:"columns"`
+	Ignored   []string             `json:"ignored_columns"`
+	Rows      int                  `json:"rows"`
+	Valid     int                  `json:"valid"`
+	Errors    []csvimport.RowError `json:"row_errors"`
+	Preview   []string             `json:"preview"` // первые распознанные записи
+	Saved     bool                 `json:"saved"`
+	Import    *ImportReport        `json:"import,omitempty"`
+	Hint      string               `json:"hint,omitempty"`
+}
+
+// ImportCSV загружает таблицу каталога. Если в строках есть ошибки, по умолчанию ничего не сохраняется:
+// куратор правит файл или явно просит загрузить только корректные строки (skipInvalid).
+func (s *Service) ImportCSV(ctx context.Context, kind string, data []byte, dryRun, skipInvalid bool) (*CSVImportReport, error) {
+	cat, err := s.Catalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	res, err := csvimport.Parse(kind, data, cat.NormalizeSkill)
+	if err != nil {
+		return nil, err
+	}
+	rep := &CSVImportReport{Kind: kind, DryRun: dryRun, Encoding: res.Encoding, Delimiter: res.Delimiter, Columns: res.Columns,
+		Ignored: res.Ignored, Rows: res.Rows, Errors: res.Errors, Preview: []string{}}
+	if rep.Errors == nil {
+		rep.Errors = []csvimport.RowError{}
+	}
+	var in ImportPayload
+	in.Skills, in.Roles, in.Courses, in.Events = res.Skills, res.Roles, res.Courses, res.Events
+	for _, v := range res.Vacancies {
+		iv := ImportVacancy{Vacancy: v.Vacancy}
+		if isUUID(v.RoleRef) {
+			iv.RoleID = v.RoleRef
+		} else {
+			iv.RoleExternalID = v.RoleRef
+		}
+		in.Vacancies = append(in.Vacancies, iv)
+	}
+	rep.Valid = len(in.Skills) + len(in.Roles) + len(in.Courses) + len(in.Events) + len(in.Vacancies)
+	add := func(t string) {
+		if len(rep.Preview) < 5 {
+			rep.Preview = append(rep.Preview, t)
+		}
+	}
+	for _, x := range in.Skills {
+		add(x.ID + " — " + x.Name)
+	}
+	for _, x := range in.Roles {
+		add(x.Title)
+	}
+	for _, x := range in.Courses {
+		add(x.Title)
+	}
+	for _, x := range in.Events {
+		add(x.Title + " · " + x.StartsAt.Format("02.01.2006 15:04"))
+	}
+	for _, x := range in.Vacancies {
+		add(x.Title + " · " + x.Company)
+	}
+	switch {
+	case dryRun:
+		rep.Hint = "Проверка без сохранения. Чтобы загрузить, отправьте файл без dry_run."
+	case len(rep.Errors) > 0 && !skipInvalid:
+		rep.Hint = "В файле есть ошибки — ничего не сохранено. Исправьте строки или добавьте skip_invalid=true, чтобы загрузить только корректные."
+	default:
+		if rep.Import, err = s.Import(ctx, in); err != nil {
+			return nil, err
+		}
+		rep.Saved = true
+		metrics.CatalogCSV.Inc(kind)
+		if len(rep.Import.UnknownSkills) > 0 {
+			rep.Hint = "Некоторые навыки не найдены в справочнике — добавьте их или синонимы (см. unknown_skills и skill_suggestions)."
+		}
+	}
+	return rep, nil
+}
+
+// CSVTemplate — шаблон таблицы для вида каталога.
+func CSVTemplate(kind string) (string, error) { return csvimport.Template(kind) }
