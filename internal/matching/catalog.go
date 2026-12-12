@@ -24,6 +24,8 @@ type Catalog struct {
 	vacancyByID map[string]*domain.Vacancy
 	aliasIndex  map[string]string // нормализованное имя/синоним -> id навыка
 	LoadedAt    time.Time
+	ratings     map[string]Rating // общие оценки студентов
+	RatingsAt   time.Time
 }
 
 func NewCatalog(skills []domain.Skill, roles []domain.JobRole, courses []domain.Course, events []domain.Event, vacancies []domain.Vacancy) *Catalog {

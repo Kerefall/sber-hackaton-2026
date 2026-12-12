@@ -2,9 +2,11 @@ package service
 
 import (
 	"context"
+	"math"
 	"sort"
 
 	"github.com/pulse/career-assistant/internal/domain"
+	"github.com/pulse/career-assistant/internal/matching"
 	"github.com/pulse/career-assistant/internal/storage"
 )
 
@@ -135,4 +137,72 @@ func (s *Service) StudentCard(ctx context.Context, userID string) (*StudentCard,
 		}
 	}
 	return card, nil
+}
+
+// RatedItem — объект каталога с оценками студентов.
+type RatedItem struct {
+	Kind     string  `json:"kind"`
+	ID       string  `json:"id"`
+	Title    string  `json:"title"`
+	Likes    int     `json:"likes"`
+	Dislikes int     `json:"dislikes"`
+	Quality  float64 `json:"quality"` // сглаженная доля лайков, 0.5 — нейтрально
+	Affects  bool    `json:"affects"` // голосов достаточно, чтобы рейтинг влиял на подбор
+	Effect   string  `json:"effect"`  // как рейтинг меняет подбор
+}
+
+// CatalogRatings — что студенты думают о курсах, мероприятиях, вакансиях и ролях; худшие сверху.
+func (s *Service) CatalogRatings(ctx context.Context) ([]RatedItem, error) {
+	rs, err := s.store.CatalogRatings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cat, err := s.Catalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []RatedItem{}
+	for _, r := range rs {
+		it := RatedItem{Kind: r.Kind, ID: r.ID, Likes: r.Likes, Dislikes: r.Dislikes}
+		switch r.Kind {
+		case "course":
+			if c := cat.Course(r.ID); c != nil {
+				it.Title = c.Title
+			}
+		case "event":
+			if e := cat.Event(r.ID); e != nil {
+				it.Title = e.Title
+			}
+		case "vacancy":
+			if v := cat.Vacancy(r.ID); v != nil {
+				it.Title = v.Title
+			}
+		case "role", "plan":
+			if ro := cat.Role(r.ID); ro != nil {
+				it.Title = ro.Title
+			}
+		}
+		q, ok := matching.Rating{Likes: r.Likes, Dislikes: r.Dislikes}.Quality()
+		it.Quality = math.Round(q*100) / 100
+		switch {
+		case r.Kind != "course" && r.Kind != "event":
+			it.Effect = "Влияет только на подбор для тех, кто оценил."
+		case !ok:
+			it.Effect = "Пока мало оценок — общий рейтинг не учитывается."
+		case q < 0.45:
+			it.Affects, it.Effect = true, "Предлагается реже из-за низких оценок."
+		case q > 0.55:
+			it.Affects, it.Effect = true, "Предлагается чаще благодаря высоким оценкам."
+		default:
+			it.Affects, it.Effect = true, "Оценки нейтральные."
+		}
+		out = append(out, it)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Quality != out[j].Quality {
+			return out[i].Quality < out[j].Quality
+		}
+		return out[i].Dislikes > out[j].Dislikes
+	})
+	return out, nil
 }

@@ -319,5 +319,8 @@ func (s *Service) studentContext(ctx context.Context, userID string) (*matching.
 		return nil, nil, nil, nil, err
 	}
 	ComputeCompleteness(p, hasSoftTest(as))
+	if p.Ratings, err = s.store.RatingPrefs(ctx, userID); err != nil {
+		return nil, nil, nil, nil, err
+	}
 	return cat, p, matching.SkillMap(p, as, cat), as, nil
 }

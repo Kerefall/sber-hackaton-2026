@@ -85,6 +85,15 @@ func (s *Service) ReloadCatalog(ctx context.Context) (*matching.Catalog, error) 
 		return nil, err
 	}
 	c := matching.NewCatalog(skills, roles, courses, events, vacancies)
+	ratings, err := s.store.CatalogRatings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rm := make(map[string]matching.Rating, len(ratings))
+	for _, r := range ratings {
+		rm[r.Kind+":"+r.ID] = matching.Rating{Likes: r.Likes, Dislikes: r.Dislikes}
+	}
+	c.SetRatings(rm)
 	s.catalog.Store(c)
 	if s.sem != nil {
 		s.sem.TriggerSync(c) // инкрементально: пересчитываются только изменённые элементы

@@ -970,3 +970,55 @@ func TestIntegrationRiskFacts(t *testing.T) {
 		t.Fatalf("отметка: %+v", facts[0])
 	}
 }
+
+// Оценки: последняя побеждает, траектория → её роль, шаг → курс шага, общий рейтинг по студентам.
+func TestIntegrationRatings(t *testing.T) {
+	s, ctx := needDB(t)
+	u1, u2 := newUser(t, s, ctx), newUser(t, s, ctx)
+	var roleID string
+	if err := s.pool.QueryRow(ctx, `INSERT INTO job_roles(title, area, description, day_in_life, skills, tags, values, salary_from, salary_to, outlook, entry_level)
+		VALUES ('Роль для оценок', 'x', '', '', '[]', '[]', '[]', 0, 0, '', '') RETURNING id`).Scan(&roleID); err != nil {
+		t.Fatal(err)
+	}
+	courseID := "11111111-2222-3333-4444-" + fmt.Sprintf("%012d", time.Now().UnixNano()%1e12)
+	tr := plan(u1, "План", "proposed")
+	tr.RoleID = roleID
+	tr.Steps[0].Kind, tr.Steps[0].RefID = domain.StepCourse, courseID
+	if err := s.SaveTrajectory(ctx, &tr); err != nil {
+		t.Fatal(err)
+	}
+	fb := func(u, typ, id string, r int) {
+		t.Helper()
+		if err := s.AddFeedback(ctx, &domain.Feedback{UserID: u, TargetType: typ, TargetID: id, Rating: r}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fb(u1, "role", roleID, 1)
+	fb(u1, "role", roleID, -1) // передумал: действует последняя
+	fb(u1, "trajectory", tr.ID, 5)
+	fb(u1, "step", tr.Steps[0].ID, 2)
+	fb(u2, "course", courseID, -1)
+	fb(u2, "trajectory", tr.ID, -1) // чужая траектория — не учитывается
+	fb(u2, "role", roleID, 3)       // нейтрально — не учитывается
+
+	p1, err := s.RatingPrefs(ctx, u1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p1.Roles[roleID] != -1 || p1.Plans[roleID] != 1 || p1.Courses[courseID] != -1 {
+		t.Fatalf("личные оценки u1: %+v", p1)
+	}
+	p2, _ := s.RatingPrefs(ctx, u2)
+	if len(p2.Plans) != 0 || len(p2.Roles) != 0 || p2.Courses[courseID] != -1 {
+		t.Fatalf("личные оценки u2: %+v", p2)
+	}
+	all, err := s.CatalogRatings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range all {
+		if r.Kind == "course" && r.ID == courseID && (r.Dislikes != 2 || r.Likes != 0) {
+			t.Fatalf("общий рейтинг курса: %+v", r)
+		}
+	}
+}

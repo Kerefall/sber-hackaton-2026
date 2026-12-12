@@ -158,6 +158,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/admin/analytics/demand", staff(s.analyticsDemand))
 	mux.Handle("GET /api/v1/admin/analytics/funnel", staff(s.analyticsFunnel))
 	mux.Handle("GET /api/v1/admin/analytics/coverage", staff(s.analyticsCoverage))
+	mux.Handle("GET /api/v1/admin/analytics/ratings", staff(s.analyticsRatings))
 	mux.Handle("GET /api/v1/admin/analytics/llm-usage", staff(s.analyticsLLM))
 	mux.Handle("GET /api/v1/admin/safety-flags", staff(s.safetyFlags))
 	mux.Handle("POST /api/v1/admin/safety-flags/{id}/resolve", staff(s.resolveFlag))

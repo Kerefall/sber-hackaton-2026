@@ -218,7 +218,7 @@ func rebuildPlan(cat *matching.Catalog, p *domain.StudentProfile, skills map[str
 		pick.Kind = domain.TrajectoryAlternative
 	}
 	var courses []matching.CourseRec
-	for _, c := range matching.PickCourses(cat, m.Gaps, p.PreferFormat, 6) {
+	for _, c := range matching.PickCoursesFor(cat, m.Gaps, p, 6) {
 		if !usedRef[c.ID] && len(courses) < 4 {
 			courses = append(courses, c)
 		}
@@ -226,7 +226,7 @@ func rebuildPlan(cat *matching.Catalog, p *domain.StudentProfile, skills map[str
 	cand := matching.Candidate{
 		Pick:      pick,
 		Courses:   courses,
-		Events:    matching.PickEvents(cat, m.RoleID, m.Gaps, 120*24*time.Hour, 2),
+		Events:    matching.PickEvents(cat, m.RoleID, m.Gaps, 120*24*time.Hour, 2, p.Ratings),
 		Vacancies: matching.PickVacancies(cat, m.RoleID, skills, p, 2),
 	}
 	fresh := matching.RuleBasedPlan(cat, cand, p)

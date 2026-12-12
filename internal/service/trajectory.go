@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pulse/career-assistant/internal/domain"
 	"github.com/pulse/career-assistant/internal/llm"
@@ -453,14 +454,110 @@ func applyCourse(p *domain.StudentProfile, c *domain.Course) {
 	}
 }
 
-func (s *Service) AddFeedback(ctx context.Context, f *domain.Feedback) error {
+// AddFeedback сохраняет оценку и возвращает, как она повлияет на подбор.
+// Шкала: −1 / 1 — не нравится / нравится; 2..5 — звёзды (2 — плохо, 3 — нейтрально, 4–5 — хорошо).
+func (s *Service) AddFeedback(ctx context.Context, f *domain.Feedback) (string, error) {
 	switch f.TargetType {
-	case "message", "trajectory", "step", "role":
+	case "message", "trajectory", "step", "role", "course", "event", "vacancy":
 	default:
-		return fmt.Errorf("%w: target_type: message|trajectory|step|role", domain.ErrValidation)
+		return "", fmt.Errorf("%w: target_type: message|trajectory|step|role|course|event|vacancy", domain.ErrValidation)
 	}
 	if f.Rating < -1 || f.Rating > 5 || f.Rating == 0 {
-		return fmt.Errorf("%w: rating: -1, 1..5", domain.ErrValidation)
+		return "", fmt.Errorf("%w: rating: -1 или 1 (не нравится / нравится), 2..5 — звёзды", domain.ErrValidation)
 	}
-	return s.store.AddFeedback(ctx, f)
+	if utf8.RuneCountInString(f.Comment) > 2000 {
+		return "", fmt.Errorf("%w: комментарий — до 2000 символов", domain.ErrValidation)
+	}
+	cat, err := s.Catalog(ctx)
+	if err != nil {
+		return "", err
+	}
+	title := ""
+	switch f.TargetType {
+	case "role":
+		if r := cat.Role(f.TargetID); r != nil {
+			title = r.Title
+		}
+	case "course":
+		if c := cat.Course(f.TargetID); c != nil {
+			title = c.Title
+		}
+	case "vacancy":
+		if v := cat.Vacancy(f.TargetID); v != nil {
+			title = v.Title
+		}
+	case "event":
+		if e := cat.Event(f.TargetID); e != nil {
+			title = e.Title
+		} else if isUUID(f.TargetID) {
+			title = "мероприятие" // прошедшее мероприятие тоже можно оценить
+		}
+	default:
+		if isUUID(f.TargetID) {
+			title = "-"
+		}
+	}
+	if title == "" {
+		return "", fmt.Errorf("%w: объект %s %q не найден", domain.ErrNotFound, f.TargetType, f.TargetID)
+	}
+	if err := s.store.AddFeedback(ctx, f); err != nil {
+		return "", err
+	}
+	metrics.Feedback.Inc(f.TargetType, ratingSign(f.Rating))
+	return feedbackEffect(f.TargetType, title, f.Rating), nil
+}
+
+func ratingSign(r int) string {
+	switch r {
+	case -1, 2:
+		return "dislike"
+	case 1, 4, 5:
+		return "like"
+	}
+	return "neutral"
+}
+
+func feedbackEffect(kind, title string, rating int) string {
+	sign := ratingSign(rating)
+	if kind == "message" {
+		return "Спасибо! Оценки ответов помогают улучшать ассистента."
+	}
+	if sign == "neutral" {
+		return "Оценка сохранена. Нейтральная оценка на подбор не влияет."
+	}
+	like := sign == "like"
+	q := "«" + title + "»"
+	switch kind {
+	case "role":
+		if like {
+			return "Учтём: роль " + q + " поднимется в подборе."
+		}
+		return "Учтём: роль " + q + " больше не будет предлагаться в новых траекториях."
+	case "trajectory":
+		if like {
+			return "Учтём: планы по этой роли будут чуть выше в подборе."
+		}
+		return "Учтём: планы по этой роли опустятся в подборе. Если не устраивают шаги или сроки — нажмите «Перестроить»."
+	case "course":
+		if like {
+			return "Учтём: курс " + q + " будет предлагаться охотнее."
+		}
+		return "Учтём: курс " + q + " больше не попадёт в ваши новые планы. Если его оценят плохо многие студенты, он будет реже предлагаться и другим."
+	case "event":
+		if like {
+			return "Учтём: похожие мероприятия будут предлагаться охотнее."
+		}
+		return "Учтём: это мероприятие больше не попадёт в ваши планы."
+	case "vacancy":
+		if like {
+			return "Учтём: вакансия " + q + " будет выше в подборе."
+		}
+		return "Учтём: вакансия " + q + " больше не будет предлагаться."
+	case "step":
+		if like {
+			return "Учтём: такой шаг будет предлагаться охотнее."
+		}
+		return "Учтём: курс, мероприятие или вакансия из этого шага больше не попадут в ваши новые планы."
+	}
+	return "Оценка сохранена."
 }

@@ -209,3 +209,13 @@ func (s *Server) ackRisk(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, res)
 }
+
+func (s *Server) analyticsRatings(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.CatalogRatings(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"items": res,
+		"scale": "-1 / 1 — не нравится / нравится; 2..5 — звёзды (2 — плохо, 3 — нейтрально, 4–5 — хорошо). Учитывается последняя оценка каждого студента."})
+}

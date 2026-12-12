@@ -80,8 +80,10 @@ type StudentProfile struct {
 	PreferFormat string       `json:"prefer_format"`  // online | offline | any
 	WeeklyHours  int          `json:"weekly_hours"`   // сколько часов в неделю готов учиться
 	Completeness float64      `json:"completeness"`
-	Missing      []string     `json:"missing"`
-	UpdatedAt    time.Time    `json:"updated_at"`
+	// Ratings — личные оценки студента (лайки/дизлайки); заполняется при подборе, в базе профиля не хранится.
+	Ratings   *RatingPrefs `json:"-"`
+	Missing   []string     `json:"missing"`
+	UpdatedAt time.Time    `json:"updated_at"`
 }
 
 // ---------- Результаты тестов ----------
@@ -394,6 +396,15 @@ type PortfolioItem struct {
 }
 
 // ---------- Обратная связь, безопасность, учёт LLM ----------
+
+// RatingPrefs — последние оценки студента по объектам: +1 нравится, −1 не нравится.
+type RatingPrefs struct {
+	Roles     map[string]int // оценка роли
+	Plans     map[string]int // оценка траектории — по id её роли
+	Courses   map[string]int
+	Events    map[string]int
+	Vacancies map[string]int
+}
 
 type Feedback struct {
 	ID         string    `json:"id"`

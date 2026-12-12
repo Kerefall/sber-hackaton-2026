@@ -428,6 +428,7 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 	if err != nil {
 		return nil, err
 	}
+	fresh.Ratings = p.Ratings
 	p = fresh
 	s.advanceState(ctx, cs, p, ex, text)
 	if err := s.store.UpdateSession(ctx, cs); err != nil {

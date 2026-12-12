@@ -20,13 +20,13 @@ type Candidate struct {
 // BuildCandidates готовит до n кандидатов с курсами, мероприятиями и вакансиями.
 func BuildCandidates(cat *Catalog, p *domain.StudentProfile, skills map[string]float64, n int, semantic map[string]float64) []Candidate {
 	ranked := RankRolesWith(cat, p, skills, semantic)
-	picks := SelectDiverse(ranked, n, p.DislikedRole)
+	picks := SelectDiverse(ranked, n, append(append([]string(nil), p.DislikedRole...), DislikedRoleIDs(p.Ratings)...))
 	out := make([]Candidate, 0, len(picks))
 	for _, pk := range picks {
 		out = append(out, Candidate{
 			Pick:      pk,
-			Courses:   PickCourses(cat, pk.Gaps, p.PreferFormat, 4),
-			Events:    PickEvents(cat, pk.RoleID, pk.Gaps, 120*24*time.Hour, 2),
+			Courses:   PickCoursesFor(cat, pk.Gaps, p, 4),
+			Events:    PickEvents(cat, pk.RoleID, pk.Gaps, 120*24*time.Hour, 2, p.Ratings),
 			Vacancies: PickVacancies(cat, pk.RoleID, skills, p, 2),
 		})
 	}
