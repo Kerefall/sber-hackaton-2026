@@ -1402,3 +1402,52 @@ func TestIntegrationStaffNotes(t *testing.T) {
 		t.Fatalf("заметки удалённого студента: %v", err)
 	}
 }
+
+func TestIntegrationSegments(t *testing.T) {
+	s, ctx := needDB(t)
+	a, b := newUser(t, s, ctx), newUser(t, s, ctx)
+	if _, err := s.pool.Exec(ctx, `UPDATE student_profiles p SET course_year = v.y, city = v.c, interests = v.i::jsonb
+		FROM (VALUES ($1::uuid, 2, 'Томск', '["Робототехника"]'), ($2::uuid, 4, 'томск', '[]')) AS v(id, y, c, i) WHERE p.user_id = v.id`, a, b); err != nil {
+		t.Fatal(err)
+	}
+	// b давно не появлялся: регистрация год назад, активности нет
+	if _, err := s.pool.Exec(ctx, `UPDATE users SET created_at = now() - interval '365 days' WHERE id = $1`, b); err != nil {
+		t.Fatal(err)
+	}
+	ids := func(seg Segment) map[string]bool {
+		seg.StudentIDs = []string{a, b} // не задеваем студентов из других тестов
+		ms, err := s.SegmentStudents(ctx, seg, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, m := range ms {
+			out[m.ID] = true
+		}
+		return out
+	}
+	if got := ids(Segment{City: "ТОМСК"}); !got[a] || !got[b] {
+		t.Fatalf("город без регистра: %v", got)
+	}
+	if got := ids(Segment{CourseYears: []int{4}}); got[a] || !got[b] {
+		t.Fatalf("курс: %v", got)
+	}
+	if got := ids(Segment{Interests: []string{"робототехника"}}); !got[a] || got[b] {
+		t.Fatalf("интересы: %v", got)
+	}
+	if got := ids(Segment{InactiveDays: 30}); got[a] || !got[b] {
+		t.Fatalf("неактивные 30+ дней: %v", got)
+	}
+	no := false
+	if got := ids(Segment{HasActivePlan: &no, Outcome: "none"}); !got[a] || !got[b] {
+		t.Fatalf("без плана и итогов: %v", got)
+	}
+	bc := &Broadcast{Title: "Тест", Body: "Текст", Segment: []byte(`{"city":"Томск"}`)}
+	if err := s.SendBroadcast(ctx, bc, []string{a, b}); err != nil || bc.ID == "" || bc.Recipients != 2 {
+		t.Fatalf("рассылка: %+v %v", bc, err)
+	}
+	var n int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE ref_kind = 'broadcast' AND ref_id = $1`, bc.ID).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("уведомления рассылки: %d %v", n, err)
+	}
+}

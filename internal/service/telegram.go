@@ -48,6 +48,7 @@ var TelegramKinds = []struct {
 	{"stale_steps", "Устаревшие шаги в плане"},
 	{"application_step", "Следующий шаг по отклику"},
 	{"application_followup", "Отклик без ответа — пора уточнить"},
+	{"broadcast", "Сообщения от кураторов"},
 }
 
 type TelegramStatus struct {
