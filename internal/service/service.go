@@ -3,6 +3,9 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -27,6 +30,7 @@ type Service struct {
 
 	// блокировки на сессию, чтобы два сообщения одной сессии не обрабатывались параллельно
 	sessMu       sync.Map
+	instanceID   string  // для аренды бесед между экземплярами
 	limiter      limiter // сообщения в чате
 	genLimiter   limiter // генерация траекторий
 	loginLimiter limiter // попытки входа на один email
@@ -43,7 +47,7 @@ func New(store *storage.Store, provider llm.Provider, cfg config.Config, log *sl
 		}
 		return newPGLimiter(store, name, limit, window, mem, log)
 	}
-	return &Service{store: store, llm: provider, cfg: cfg, log: log,
+	return &Service{store: store, llm: provider, cfg: cfg, log: log, instanceID: randomToken(),
 		limiter:      mk("chat", cfg.ChatRateLimit, time.Minute),
 		genLimiter:   mk("generate", cfg.GenerateRateLimit, 10*time.Minute),
 		loginLimiter: mk("login", 10, 10*time.Minute),
@@ -87,11 +91,74 @@ func (s *Service) ReloadCatalog(ctx context.Context) (*matching.Catalog, error) 
 	return c, nil
 }
 
-func (s *Service) lockSession(id string) func() {
+const (
+	sessionLeaseTTL  = 60 * time.Second // продлевается, пока ответ готовится
+	sessionLeaseWait = 30 * time.Second // сколько ждать, пока другой экземпляр закончит
+)
+
+// lockSession не даёт обрабатывать две реплики одной беседы одновременно — ни на этом
+// экземпляре (мьютекс), ни на разных (аренда беседы в PostgreSQL).
+func (s *Service) lockSession(ctx context.Context, id string) (func(), error) {
 	v, _ := s.sessMu.LoadOrStore(id, &sync.Mutex{})
 	mu := v.(*sync.Mutex)
 	mu.Lock()
-	return mu.Unlock
+	if s.store == nil {
+		return mu.Unlock, nil
+	}
+	owner := s.instanceID + ":" + randomToken()
+	deadline := time.Now().Add(sessionLeaseWait)
+	for {
+		ok, err := s.store.AcquireSessionLease(ctx, id, owner, sessionLeaseTTL)
+		if err != nil {
+			mu.Unlock()
+			return nil, err
+		}
+		if ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			mu.Unlock()
+			return nil, fmt.Errorf("%w: предыдущее сообщение в этой беседе ещё обрабатывается — повтори через несколько секунд", domain.ErrConflict)
+		}
+		select {
+		case <-ctx.Done():
+			mu.Unlock()
+			return nil, ctx.Err()
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+	stop := make(chan struct{})
+	go func() { // продлеваем аренду, пока ответ готовится (LLM может думать дольше срока)
+		t := time.NewTicker(sessionLeaseTTL / 3)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				rctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				if _, err := s.store.RenewSessionLease(rctx, id, owner, sessionLeaseTTL); err != nil {
+					s.log.Warn("chat lease renew failed", "err", err)
+				}
+				cancel()
+			}
+		}
+	}()
+	return func() {
+		close(stop)
+		rctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := s.store.ReleaseSessionLease(rctx, id, owner); err != nil {
+			s.log.Warn("chat lease release failed", "err", err) // истечёт сама через sessionLeaseTTL
+		}
+		mu.Unlock()
+	}, nil
+}
+
+func randomToken() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
 func (s *Service) LLMName() string { return s.llm.Name() }

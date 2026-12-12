@@ -496,7 +496,10 @@ func quizResultText(v *QuizResultView) string {
 
 // CancelQuiz прерывает идущий мини-тест в беседе.
 func (s *Service) CancelQuiz(ctx context.Context, userID, sessionID string) error {
-	unlock := s.lockSession(sessionID)
+	unlock, err := s.lockSession(ctx, sessionID)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	cs, err := s.store.GetSession(ctx, sessionID)
 	if err != nil {

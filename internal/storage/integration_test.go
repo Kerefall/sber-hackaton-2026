@@ -753,3 +753,56 @@ func TestIntegrationTelegram(t *testing.T) {
 	}
 	rel2()
 }
+
+// Аренда беседы: второй экземпляр не берёт занятую беседу, истёкшая аренда освобождается сама.
+func TestIntegrationSessionLease(t *testing.T) {
+	s, ctx := needDB(t)
+	cs := &domain.ChatSession{UserID: newUser(t, s, ctx), Mode: "explore", Title: "lease"}
+	if err := s.CreateSession(ctx, cs); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.AcquireSessionLease(ctx, cs.ID, "a", time.Minute); !ok || err != nil {
+		t.Fatalf("первый: %v %v", ok, err)
+	}
+	if ok, _ := s.AcquireSessionLease(ctx, cs.ID, "b", time.Minute); ok {
+		t.Fatal("занятую беседу взять нельзя")
+	}
+	if ok, _ := s.RenewSessionLease(ctx, cs.ID, "b", time.Minute); ok {
+		t.Fatal("чужую аренду продлить нельзя")
+	}
+	_ = s.ReleaseSessionLease(ctx, cs.ID, "b") // чужая — не снимается
+	if ok, _ := s.AcquireSessionLease(ctx, cs.ID, "b", time.Minute); ok {
+		t.Fatal("чужой release не должен снимать аренду")
+	}
+	_ = s.ReleaseSessionLease(ctx, cs.ID, "a")
+	if ok, _ := s.AcquireSessionLease(ctx, cs.ID, "b", 50*time.Millisecond); !ok {
+		t.Fatal("после release беседа свободна")
+	}
+	time.Sleep(100 * time.Millisecond)
+	if ok, _ := s.AcquireSessionLease(ctx, cs.ID, "c", time.Minute); !ok {
+		t.Fatal("истёкшая аренда должна освобождаться")
+	}
+	if _, err := s.AcquireSessionLease(ctx, "00000000-0000-0000-0000-000000000000", "a", time.Minute); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("нет беседы: %v", err)
+	}
+	// 10 претендентов одновременно — аренду получает ровно один
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	won := 0
+	_ = s.ReleaseSessionLease(ctx, cs.ID, "c")
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if ok, _ := s.AcquireSessionLease(ctx, cs.ID, fmt.Sprint("w", i), time.Minute); ok {
+				mu.Lock()
+				won++
+				mu.Unlock()
+			}
+		}(i)
+	}
+	wg.Wait()
+	if won != 1 {
+		t.Fatalf("аренду получили %d претендентов", won)
+	}
+}

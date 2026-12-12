@@ -173,7 +173,10 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 	if !s.limiter.Allow(ctx, userID) {
 		return nil, domain.ErrRateLimited
 	}
-	unlock := s.lockSession(sessionID)
+	unlock, err := s.lockSession(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
 	defer unlock()
 
 	cs, err := s.store.GetSession(ctx, sessionID)
