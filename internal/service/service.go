@@ -33,7 +33,8 @@ type Service struct {
 	instanceID   string   // для аренды бесед между экземплярами
 	activeUsers  sync.Map // id пользователя → когда проверено, что он существует
 	limiter      limiter  // сообщения в чате
-	genLimiter   limiter  // генерация траекторий
+	genLimiter   limiter  // генерация траекторий и черновиков задач
+	writeLimiter limiter  // оценки, итоги, обновление плана, задачи методиста
 	loginLimiter limiter  // попытки входа на один email
 
 	exps expCache // запущенные A/B-эксперименты промптов
@@ -53,6 +54,7 @@ func New(store *storage.Store, provider llm.Provider, cfg config.Config, log *sl
 	return &Service{store: store, llm: provider, cfg: cfg, log: log, instanceID: randomToken(),
 		limiter:      mk("chat", cfg.ChatRateLimit, time.Minute),
 		genLimiter:   mk("generate", cfg.GenerateRateLimit, 10*time.Minute),
+		writeLimiter: mk("write", cfg.WriteRateLimit, 10*time.Minute),
 		loginLimiter: mk("login", 10, 10*time.Minute),
 	}
 }

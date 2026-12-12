@@ -239,6 +239,9 @@ func (s *Service) RefreshTrajectory(ctx context.Context, userID, trajID string) 
 	if t.Status == "archived" || t.Status == "completed" {
 		return nil, fmt.Errorf("%w: обновлять можно только предложенную или активную траекторию", domain.ErrConflict)
 	}
+	if !s.allowWrite(ctx, userID) {
+		return nil, domain.ErrRateLimited
+	}
 	cat, err := s.Catalog(ctx)
 	if err != nil {
 		return nil, err

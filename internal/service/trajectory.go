@@ -477,6 +477,9 @@ func (s *Service) AddFeedback(ctx context.Context, f *domain.Feedback) (string, 
 	if utf8.RuneCountInString(f.Comment) > 2000 {
 		return "", fmt.Errorf("%w: комментарий — до 2000 символов", domain.ErrValidation)
 	}
+	if !s.allowWrite(ctx, f.UserID) {
+		return "", domain.ErrRateLimited
+	}
 	cat, err := s.Catalog(ctx)
 	if err != nil {
 		return "", err

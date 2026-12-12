@@ -51,6 +51,9 @@ func mskToday(now time.Time) time.Time {
 
 // AddOutcome записывает итог студента. Вакансия платформы подставляет компанию, должность и роль;
 // без указанной траектории итог привязывается к активной траектории (той же роли, если есть).
+// maxOutcomesPerUser — потолок итогов на студента: защищает портфолио и аналитику от засорения.
+const maxOutcomesPerUser = 100
+
 func (s *Service) AddOutcome(ctx context.Context, userID string, in OutcomeInput) (*OutcomeResult, error) {
 	kind, ok := outcomeKinds[strings.ToLower(strings.TrimSpace(in.Kind))]
 	if !ok {
@@ -60,6 +63,9 @@ func (s *Service) AddOutcome(ctx context.Context, userID string, in OutcomeInput
 		Note: strings.TrimSpace(in.Note), RoleID: strings.TrimSpace(in.RoleID), TrajectoryID: strings.TrimSpace(in.TrajectoryID)}
 	if utf8.RuneCountInString(o.Company) > 200 || utf8.RuneCountInString(o.Title) > 200 {
 		return nil, fmt.Errorf("%w: компания и должность — до 200 символов", domain.ErrValidation)
+	}
+	if !s.allowWrite(ctx, userID) {
+		return nil, domain.ErrRateLimited
 	}
 	if utf8.RuneCountInString(o.Note) > 2000 {
 		return nil, fmt.Errorf("%w: комментарий — до 2000 символов", domain.ErrValidation)
@@ -125,6 +131,11 @@ func (s *Service) AddOutcome(ctx context.Context, userID string, in OutcomeInput
 		}
 	}
 
+	if prev, err := s.store.ListOutcomes(ctx, userID); err != nil {
+		return nil, err
+	} else if len(prev) >= maxOutcomesPerUser {
+		return nil, fmt.Errorf("%w: записано уже %d итогов — удалите лишние, чтобы добавить новый", domain.ErrConflict, maxOutcomesPerUser)
+	}
 	if err := s.store.AddOutcome(ctx, o); err != nil {
 		return nil, err
 	}

@@ -125,6 +125,9 @@ func (s *Service) CreateSkillQuestion(ctx context.Context, authorID string, in S
 	if err := s.checkInput(ctx, &in); err != nil {
 		return nil, err
 	}
+	if !s.allowWrite(ctx, authorID) {
+		return nil, domain.ErrRateLimited
+	}
 	q := &storage.SkillQuestion{Skill: in.Skill, Tier: in.Tier, Topic: in.Topic, Text: in.Text, Options: in.Options, Answer: in.Answer,
 		Explain: in.Explain, Source: "manual", AuthorID: authorID}
 	if q.Options == nil {
@@ -278,7 +281,7 @@ func (s *Service) GenerateSkillQuestions(ctx context.Context, authorID, skill st
 	if err := s.checkInput(ctx, &probe); err != nil {
 		return nil, err
 	}
-	if !s.limiter.Allow(ctx, authorID) {
+	if !s.allowGenerate(ctx, authorID) {
 		return nil, domain.ErrRateLimited
 	}
 	cat, err := s.Catalog(ctx)

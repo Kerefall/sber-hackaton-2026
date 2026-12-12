@@ -141,3 +141,13 @@ func hashKey(bucket, key string) string {
 	sum := sha256.Sum256([]byte(bucket + "\x00" + key))
 	return hex.EncodeToString(sum[:16])
 }
+
+// allowWrite — лимит на записи, которые не стоят вызова LLM, но растят таблицы (оценки, итоги, обновления плана).
+func (s *Service) allowWrite(ctx context.Context, userID string) bool {
+	return s.writeLimiter == nil || s.writeLimiter.Allow(ctx, userID)
+}
+
+// allowGenerate — лимит на дорогие обращения к LLM.
+func (s *Service) allowGenerate(ctx context.Context, userID string) bool {
+	return s.genLimiter == nil || s.genLimiter.Allow(ctx, userID)
+}

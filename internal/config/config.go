@@ -18,6 +18,7 @@ type Config struct {
 	CORSOrigins       []string
 	ChatRateLimit     int           // сообщений в минуту на пользователя
 	GenerateRateLimit int           // генераций траекторий за 10 минут на пользователя
+	WriteRateLimit    int           // оценок, итогов, обновлений плана, задач методиста за 10 минут
 	MetricsToken      string        // если задан, /metrics требует Authorization: Bearer <token>
 	NotifyInterval    time.Duration // период фоновых напоминаний и дайджеста; 0 — выключено
 	RateLimitBackend  string        // postgres — общие лимиты для всех экземпляров; memory — в памяти процесса
@@ -80,6 +81,7 @@ func Load() Config {
 		CORSOrigins:       strings.Split(env("CORS_ORIGINS", "*"), ","),
 		ChatRateLimit:     envInt("CHAT_RATE_LIMIT", 20),
 		GenerateRateLimit: envInt("GENERATE_RATE_LIMIT", 5),
+		WriteRateLimit:    envInt("WRITE_RATE_LIMIT", 60),
 		MetricsToken:      os.Getenv("METRICS_TOKEN"),
 		NotifyInterval:    envDuration("NOTIFY_INTERVAL", 15*time.Minute),
 		RateLimitBackend:  strings.ToLower(env("RATE_LIMIT_BACKEND", "postgres")),

@@ -1231,7 +1231,7 @@ func TestIntegrationCohorts(t *testing.T) {
 	}
 	act(u1, "2030-01-09 12:00", "interview")
 	act(u1, "2030-01-15 12:00", "interview")
-	act(u1, "2030-01-15 18:00", "interview") // два действия на неделе — один активный
+	act(u1, "2030-01-15 18:00", "interview")  // два действия на неделе — один активный
 	act(u1, "2030-01-21 00:30", "internship") // понедельник по МСК (в UTC — ещё воскресенье)
 	act(u2, "2030-01-10 12:00", "interview")
 	act(u3, "2030-01-22 12:00", "interview")
