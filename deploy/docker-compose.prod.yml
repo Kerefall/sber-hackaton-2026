@@ -1,0 +1,89 @@
+# Развёртывание на одной машине. Секреты — в deploy/.env (шаблон: deploy/.env.example).
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d --build
+# Перед API нужен reverse proxy с TLS; API слушает только 127.0.0.1.
+name: pulse-career
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pulse
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD}
+      POSTGRES_DB: pulse
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pulse"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # наружу не публикуется
+
+  api:
+    build: ..
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    stop_grace_period: 60s
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgres://pulse:${POSTGRES_PASSWORD}@postgres:5432/pulse?sslmode=disable
+      JWT_SECRET: ${JWT_SECRET:?задайте JWT_SECRET (от 32 символов)}
+      INTEGRATION_API_KEY: ${INTEGRATION_API_KEY:?задайте INTEGRATION_API_KEY (от 24 символов)}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      PUBLIC_URL: ${PUBLIC_URL:?задайте PUBLIC_URL, например https://career.example.ru}
+      CORS_ORIGINS: ${CORS_ORIGINS:?перечислите домены фронтенда}
+      LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5-5}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+      EMBEDDINGS_PROVIDER: ${EMBEDDINGS_PROVIDER:-local}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_WEBHOOK_URL: ${TELEGRAM_WEBHOOK_URL:-}
+      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/readyz"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+
+  backup:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://pulse:${POSTGRES_PASSWORD}@postgres:5432/pulse
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+    volumes:
+      - backups:/backups
+    # раз в сутки в 03:30 МСК; та же логика, что в scripts/backup.sh и CronJob
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        while true; do
+          now=$$(date -u +%s); next=$$(date -u -d "today 00:30" +%s); [ $$next -le $$now ] && next=$$((next + 86400))
+          sleep $$((next - now))
+          ts=$$(date -u +%Y%m%dT%H%M%SZ); out=/backups/pulse-$$ts.dump
+          if pg_dump --format=custom --no-owner --no-privileges --dbname="$$DATABASE_URL" --file="$$out.part" \
+             && pg_restore --list "$$out.part" > /dev/null; then
+            mv "$$out.part" "$$out" && sha256sum "$$out" > "$$out.sha256"
+            ls -1t /backups/pulse-*.dump | tail -n +$$((BACKUP_KEEP + 1)) | while read -r f; do rm -f -- "$$f" "$$f.sha256"; done
+            echo "backup ok: $$out"
+          else
+            rm -f "$$out.part"; echo "backup FAILED" >&2
+          fi
+        done
+
+volumes:
+  pgdata:
+  backups:

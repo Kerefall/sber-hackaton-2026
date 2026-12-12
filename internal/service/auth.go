@@ -63,7 +63,7 @@ var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("pulse-dummy-password"), b
 func (s *Service) Login(ctx context.Context, email, password string) (*AuthResult, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	// защита от перебора паролей: не больше 10 попыток на email за 10 минут
-	if !s.loginLimiter.Allow(email) {
+	if !s.loginLimiter.Allow(ctx, email) {
 		return nil, domain.ErrRateLimited
 	}
 	u, err := s.store.UserByEmail(ctx, email)
@@ -114,9 +114,9 @@ func (s *Service) ListUsers(ctx context.Context, role string, limit, offset int)
 	return s.store.ListUsers(ctx, role, limit, offset)
 }
 
-// CreateStaff — создание куратора/админа администратором.
+// CreateStaff — создание куратора, методиста или админа администратором.
 func (s *Service) CreateStaff(ctx context.Context, email, password, fullName string, role domain.UserRole) (*domain.User, error) {
-	if role != domain.RoleCurator && role != domain.RoleAdmin && role != domain.RoleStudent {
+	if role != domain.RoleCurator && role != domain.RoleMethodist && role != domain.RoleAdmin && role != domain.RoleStudent {
 		return nil, fmt.Errorf("%w: неизвестная роль", domain.ErrValidation)
 	}
 	if len(password) < 8 {

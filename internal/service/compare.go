@@ -128,7 +128,7 @@ func resolveCompareIDs(cat *matching.Catalog, ranked []matching.RoleMatch, p *do
 		return nil, fmt.Errorf("%w: сравнивать можно от %d до %d ролей", domain.ErrValidation, compareMin, compareMax)
 	}
 	if len(ids) == 0 {
-		picks := matching.SelectDiverse(ranked, compareMax, p.DislikedRole)
+		picks := matching.SelectDiverse(ranked, compareMax, append(append([]string(nil), p.DislikedRole...), matching.DislikedRoleIDs(p.Ratings)...))
 		sort.SliceStable(picks, func(a, b int) bool { return picks[a].Score > picks[b].Score })
 		for _, pk := range picks {
 			ids = append(ids, pk.RoleID)
@@ -209,7 +209,7 @@ func buildComparison(cat *matching.Catalog, p *domain.StudentProfile, skills map
 		}
 
 		covered := map[string]bool{}
-		for _, c := range matching.PickCourses(cat, m.Gaps, p.PreferFormat, 6) {
+		for _, c := range matching.PickCoursesFor(cat, m.Gaps, p, 6) {
 			cc := CompareCourse{ID: c.ID, Title: c.Title, Hours: c.Hours}
 			for _, sk := range c.Covers {
 				cc.Covers = append(cc.Covers, cat.SkillName(sk))
@@ -237,7 +237,7 @@ func buildComparison(cat *matching.Catalog, p *domain.StudentProfile, skills map
 		for _, v := range matching.PickVacancies(cat, id, skills, p, 2) {
 			col.TopVacancies = append(col.TopVacancies, CompareRef{ID: v.ID, Title: v.Title, Subtitle: v.Company})
 		}
-		for _, e := range matching.PickEvents(cat, id, m.Gaps, 60*24*time.Hour, 2) {
+		for _, e := range matching.PickEvents(cat, id, m.Gaps, 60*24*time.Hour, 2, p) {
 			at := e.StartsAt
 			col.Events = append(col.Events, CompareRef{ID: e.ID, Title: e.Title, Subtitle: e.ExpertName, StartsAt: &at})
 		}
@@ -268,7 +268,7 @@ func buildComparison(cat *matching.Catalog, p *domain.StudentProfile, skills map
 			shared = append(shared, g)
 		}
 	}
-	for _, c := range matching.PickCourses(cat, shared, p.PreferFormat, 2) {
+	for _, c := range matching.PickCoursesFor(cat, shared, p, 2) {
 		cc := CompareCourse{ID: c.ID, Title: c.Title, Hours: c.Hours}
 		for _, sk := range c.Covers {
 			cc.Covers = append(cc.Covers, cat.SkillName(sk))

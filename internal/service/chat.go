@@ -155,6 +155,10 @@ type TurnResult struct {
 	QuizResult       *QuizResultView          `json:"quiz_result,omitempty"` // итог мини-теста
 	Comparison       *RoleComparison          `json:"comparison,omitempty"`  // сравнение ролей, если студент о нём попросил
 	Vacancy          *VacancyAnalysis         `json:"vacancy,omitempty"`     // разбор вставленной вакансии
+	ResumeImport     *ResumeImport            `json:"resume_import,omitempty"`
+	SkillChecks      []SkillCheckInfo         `json:"skill_checks,omitempty"` // предложение подтвердить навык задачами
+	Outcome          *OutcomeHint             `json:"outcome,omitempty"`      // студент рассказал о стажировке, оффере, работе
+	Interview        *InterviewChatView       `json:"interview,omitempty"`    // тренировочное собеседование в чате
 }
 
 // SendMessage обрабатывает реплику студента: ответ ассистента (потоково) + параллельное
@@ -168,10 +172,13 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 	if !utf8.ValidString(text) {
 		return nil, fmt.Errorf("%w: текст должен быть в кодировке UTF-8", domain.ErrValidation)
 	}
-	if !s.limiter.Allow(userID) {
+	if !s.limiter.Allow(ctx, userID) {
 		return nil, domain.ErrRateLimited
 	}
-	unlock := s.lockSession(sessionID)
+	unlock, err := s.lockSession(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
 	defer unlock()
 
 	cs, err := s.store.GetSession(ctx, sessionID)
@@ -199,8 +206,23 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 		return nil, err
 	}
 	safety := DetectSafety(text)
-	isVacancy := cs.Mode == domain.ModeExplore && cs.State.Quiz == nil && looksLikeVacancy(text)
-	if cs.Mode == domain.ModeExplore && (cs.State.Quiz != nil || (wantsQuiz(text) && !isVacancy)) {
+	isResume := cs.Mode == domain.ModeExplore && cs.State.Quiz == nil && looksLikeResume(text)
+	isVacancy := cs.Mode == domain.ModeExplore && cs.State.Quiz == nil && !isResume && looksLikeVacancy(text)
+	// «проверь мой SQL», «хочу подтвердить навыки» — это не мини-тест soft skills
+	checkSkill, wantsCheck := "", false
+	if cs.Mode == domain.ModeExplore && cs.State.Quiz == nil && !isVacancy && !isResume {
+		checkSkill, wantsCheck = skillCheckRequest(cat, text)
+	}
+	// Тренировочное собеседование в чате: «давай порепетируем собеседование на аналитика».
+	if cs.Mode == domain.ModeExplore && cs.State.Quiz == nil &&
+		(cs.State.Interview != nil || (wantsInterview(text) && !isVacancy && !isResume && !wantsCheck)) {
+		if safety == "none" {
+			return s.interviewTurn(ctx, cs, userMsg, cat, p, text, em)
+		}
+		// забота важнее тренировки: при признаках стресса собеседование прерывается
+		cs.State.Interview = nil
+	}
+	if cs.Mode == domain.ModeExplore && (cs.State.Quiz != nil || (wantsQuiz(text) && !isVacancy && !isResume && !wantsCheck)) {
 		if safety == "none" {
 			metrics.ChatTurns.Inc("quiz", "rules")
 			return s.quizTurn(ctx, cs, userMsg, cat, p, skills, assessments, text, em)
@@ -211,12 +233,14 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 	// Быстрые факты из текущей реплики учитываем сразу — чтобы ответ и подсказки
 	// опирались на только что сказанное (LLM-извлечение уточнит их после ответа).
 	heur := HeuristicExtract(cat, text)
-	if isVacancy {
-		// текст вакансии — не рассказ о себе: навыки и интересы из него в профиль не попадают
+	if isVacancy || isResume || wantsCheck {
+		// просьба о проверке навыка — не рассказ о нём: уровень определят задачи, а не слова;
+		// текст вакансии — не рассказ о себе: навыки и интересы из него в профиль не попадают;
+		// резюме переносится в профиль отдельным разбором (с ограничением уровней самооценкой)
 		heur = Extraction{Safety: heur.Safety}
 	}
 	compareIDs, wantsCompare := compareRequest(cat, text)
-	wantsCompare = wantsCompare && !isVacancy
+	wantsCompare = wantsCompare && !isVacancy && !isResume && !wantsCheck
 	if wantsCompare {
 		// «сравни X и Y» — ещё не интерес к X и Y: в понравившиеся роли не записываем
 		heur.LikedRoles = nil
@@ -258,11 +282,40 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 		}
 	}
 
+	// Вставленное резюме: навыки, образование, опыт и проекты сразу переносятся в профиль и портфолио.
+	var rimp *ResumeImport
+	if isResume && safety == "none" {
+		pr := s.parseResume(ctx, cat, text, userID)
+		if len(pr.pr.Skills) > 0 || pr.pr.University != "" || len(pr.pr.Experience) > 0 || len(pr.pr.Projects) > 0 {
+			r := planResumeImport(cat, p, skills, pr.pr)
+			r.Source = pr.source
+			if err := s.applyResumeImport(ctx, userID, r); err != nil {
+				s.log.Warn("apply resume from chat", "err", err)
+			} else {
+				r.Applied = true
+				r.Summary = resumeImportSummary(r, true)
+				rimp = r
+				em.Event("resume_import", rimp)
+			}
+		}
+	}
+
+	// Просьба подтвердить навык: предлагаем проверку задачами (запускается кнопкой в интерфейсе).
+	var checks []SkillCheckInfo
+	checkOffered := false
+	if wantsCheck && safety == "none" {
+		if stats, err := s.store.SkillCheckStats(ctx, userID); err == nil {
+			checks = skillCheckOffers(skillCheckList(cat, draft, skills, stats), checkSkill)
+			checkOffered = true
+			em.Event("skill_check_offer", checks)
+		}
+	}
+
 	// Извлечение фактов идёт параллельно с генерацией ответа.
-	// Для текста вакансии не нужно: в нём нет фактов о студенте.
+	// Для текста вакансии и резюме не нужно: их разбирают отдельно.
 	var ex Extraction
 	var wg sync.WaitGroup
-	if vac == nil {
+	if vac == nil && rimp == nil && !checkOffered {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -284,7 +337,25 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 	if vac != nil {
 		fallback, askedKey = VacancyText(vac), ""
 	}
+	if checkOffered {
+		fallback, askedKey = skillCheckOfferText(checks), ""
+	}
+	if rimp != nil {
+		fallback, askedKey = rimp.Summary+"\n\nПересобрать подбор ролей и траектории с учётом резюме?", ""
+	}
+	// «Меня взяли на стажировку!» — поздравить и предложить записать результат.
+	var outcome *OutcomeHint
+	rejected := false
+	if cs.Mode == domain.ModeExplore && safety == "none" && !isVacancy && !isResume && !wantsCheck {
+		if outcome = detectOutcome(text); outcome != nil {
+			fallback, askedKey = outcomeHintText(outcome), ""
+			em.Event("outcome_offer", outcome)
+		} else if rejected = detectRejection(text); rejected {
+			fallback, askedKey = rejectionReply, ""
+		}
+	}
 	var reply string
+	var arm *ExperimentArm
 	meta := map[string]any{"provider": s.llm.Name()}
 
 	if safety == "crisis" {
@@ -301,8 +372,23 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 		if vac != nil {
 			req.SystemDynamic += vacancyBlock(vac)
 		}
+		if rimp != nil {
+			req.SystemDynamic += resumeImportBlock(rimp)
+		}
+		if checkOffered {
+			req.SystemDynamic += skillCheckBlock(checks)
+		}
+		if outcome != nil {
+			req.SystemDynamic += outcomeBlock(outcome)
+		}
+		if rejected {
+			req.SystemDynamic += rejectionBlock
+		}
 		req.Fallback = fallback
 		req.UserID = userID
+		if arm = s.applyExperiment(ctx, req.Purpose, userID, &req); arm != nil {
+			meta["experiment"], meta["variant"] = arm.ExperimentID, arm.Variant
+		}
 		reply, _, err = s.llm.Stream(ctx, req, em.Delta)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -333,8 +419,12 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 	switch {
 	case vac != nil:
 		turnKind = "vacancy"
+	case rimp != nil:
+		turnKind = "resume"
 	case cmp != nil:
 		turnKind = "compare"
+	case checkOffered:
+		turnKind = "skill_check"
 	}
 	if reply == fallback {
 		replyBy = "rules"
@@ -345,6 +435,7 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 		return nil, err
 	}
 	em.Event("assistant_message", asstMsg)
+	s.recordExposure(ctx, arm, userID, "message", []string{asstMsg.ID}, replyBy == "llm")
 
 	wg.Wait()
 	if wantsCompare {
@@ -370,6 +461,7 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 	if err != nil {
 		return nil, err
 	}
+	fresh.Ratings = p.Ratings
 	p = fresh
 	s.advanceState(ctx, cs, p, ex, text)
 	if err := s.store.UpdateSession(ctx, cs); err != nil {
@@ -379,7 +471,15 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 	res := &TurnResult{
 		UserMessage: userMsg, AssistantMessage: asstMsg, ProfileChanges: changes, Completeness: p.Completeness,
 		State: cs.State, Suggestions: s.suggestions(cat, cs, finalRanked, hasSoftTest(assessments)), Safety: ex.Safety,
-		CatalogHits: toCatalogHits(retrieved), Comparison: cmp, Vacancy: vac,
+		CatalogHits: toCatalogHits(retrieved), Comparison: cmp, Vacancy: vac, ResumeImport: rimp, SkillChecks: checks,
+		Outcome: outcome,
+	}
+	if checkOffered && ex.Safety == "none" {
+		res.Suggestions = []string{"Какие роли мне подходят?", "Собери мне траектории"}
+	}
+	if rimp != nil && ex.Safety == "none" {
+		res.ProfileChanges = append(rimp.Changes, res.ProfileChanges...)
+		res.Suggestions = []string{"Собери мне траектории", "Хочу подтвердить навыки задачами", "Какие роли мне подходят?"}
 	}
 	if vac != nil && ex.Safety == "none" {
 		res.Suggestions = []string{"Собери мне траектории", "Какие курсы начать первыми?"}
@@ -391,6 +491,15 @@ func (s *Service) SendMessage(ctx context.Context, userID, sessionID, text strin
 		res.Suggestions = []string{"Собери мне траектории", "Мне важнее интерес, чем деньги"}
 		if len(cmp.Roles) > 0 {
 			res.Suggestions = append(res.Suggestions, "Как выглядит день: "+strings.ToLower(cmp.Roles[0].Title)+"?")
+		}
+	}
+	if rejected && ex.Safety == "none" {
+		res.Suggestions = []string{"Давай порепетируем собеседование", "Что подтянуть, чтобы взяли?"}
+	}
+	if outcome != nil && ex.Safety == "none" {
+		res.Suggestions = []string{"Записать результат"}
+		if outcome.Kind == "interview" {
+			res.Suggestions = append(res.Suggestions, "Давай порепетируем собеседование")
 		}
 	}
 	if ex.Safety != "none" {

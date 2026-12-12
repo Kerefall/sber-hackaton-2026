@@ -106,7 +106,7 @@ func (s *Service) AnalyzeVacancy(ctx context.Context, userID string, in VacancyI
 		return a, nil
 	}
 	// разбор текста вызывает LLM — общий лимит с сообщениями чата
-	if !s.limiter.Allow(userID) {
+	if !s.limiter.Allow(ctx, userID) {
 		return nil, domain.ErrRateLimited
 	}
 	text := strings.TrimSpace(in.Text)
@@ -223,7 +223,7 @@ func (s *Service) buildVacancyAnalysis(ctx context.Context, cat *matching.Catalo
 		return gaps[i].Weight*(gaps[i].Required-gaps[i].Current) > gaps[j].Weight*(gaps[j].Required-gaps[j].Current)
 	})
 	covered := map[string]bool{}
-	for _, c := range matching.PickCourses(cat, gaps, p.PreferFormat, 5) {
+	for _, c := range matching.PickCoursesFor(cat, gaps, p, 5) {
 		cc := CompareCourse{ID: c.ID, Title: c.Title, Hours: c.Hours}
 		for _, sk := range c.Covers {
 			cc.Covers = append(cc.Covers, cat.SkillName(sk))
@@ -243,7 +243,7 @@ func (s *Service) buildVacancyAnalysis(ctx context.Context, cat *matching.Catalo
 
 	if r := s.vacancyRole(ctx, cat, pv, text); r != nil {
 		a.Role = r
-		for _, e := range matching.PickEvents(cat, r.RoleID, gaps, 60*24*time.Hour, 2) {
+		for _, e := range matching.PickEvents(cat, r.RoleID, gaps, 60*24*time.Hour, 2, p) {
 			at := e.StartsAt
 			a.Events = append(a.Events, CompareRef{ID: e.ID, Title: e.Title, Subtitle: e.ExpertName, StartsAt: &at})
 		}

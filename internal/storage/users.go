@@ -203,8 +203,8 @@ func (s *Store) ListAssessments(ctx context.Context, userID string) ([]domain.As
 // ---------- Обратная связь / безопасность / LLM ----------
 
 func (s *Store) AddFeedback(ctx context.Context, f *domain.Feedback) error {
-	return mapErr(s.pool.QueryRow(ctx, `INSERT INTO feedback(user_id, target_type, target_id, rating, comment)
-		VALUES ($1,$2,$3,$4,$5) RETURNING id, created_at`, f.UserID, f.TargetType, f.TargetID, f.Rating, f.Comment).Scan(&f.ID, &f.CreatedAt))
+	return mapErr(s.pool.QueryRow(ctx, `INSERT INTO feedback(user_id, target_type, target_id, rating, scale, sign, comment)
+		VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, created_at`, f.UserID, f.TargetType, f.TargetID, f.Rating, f.Scale, f.Sign, f.Comment).Scan(&f.ID, &f.CreatedAt))
 }
 
 func (s *Store) AddSafetyFlag(ctx context.Context, f *domain.SafetyFlag) error {

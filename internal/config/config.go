@@ -16,9 +16,14 @@ type Config struct {
 	IntegrationKey    string // ключ для внешних систем (тесты soft skills, HR-системы)
 	SeedOnStart       bool
 	CORSOrigins       []string
-	ChatRateLimit     int    // сообщений в минуту на пользователя
-	GenerateRateLimit int    // генераций траекторий за 10 минут на пользователя
-	MetricsToken      string // если задан, /metrics требует Authorization: Bearer <token>
+	ChatRateLimit     int           // сообщений в минуту на пользователя
+	GenerateRateLimit int           // генераций траекторий за 10 минут на пользователя
+	WriteRateLimit    int           // оценок, итогов, обновлений плана, задач методиста за 10 минут
+	MetricsToken      string        // если задан, /metrics требует Authorization: Bearer <token>
+	NotifyInterval    time.Duration // период фоновых напоминаний и дайджеста; 0 — выключено
+	RateLimitBackend  string        // postgres — общие лимиты для всех экземпляров; memory — в памяти процесса
+	Telegram          TelegramConfig
+	PublicURL         string // внешний адрес сервиса для ссылок (подписка на календарь)
 	Production        bool   // APP_ENV=production: строгие проверки секретов, без демо-паролей
 	SupportContacts   string
 
@@ -42,6 +47,8 @@ type EmbeddingsConfig struct {
 type LLMConfig struct {
 	// Provider: anthropic | openai | mock
 	Provider string
+	// MockDelay — пауза mock-модели между словами при потоковом ответе (имитация печати; 0 — для нагрузочных тестов)
+	MockDelay time.Duration
 
 	AnthropicModel        string
 	AnthropicChatEffort   string
@@ -56,6 +63,15 @@ type LLMConfig struct {
 	Timeout time.Duration
 }
 
+// TelegramConfig — бот для доставки уведомлений. Без токена доставка в Telegram выключена.
+type TelegramConfig struct {
+	BotToken      string
+	APIURL        string        // для тестов и прокси
+	WebhookURL    string        // если задан — обновления приходят вебхуком, иначе длинным опросом
+	WebhookSecret string        // сверяется с заголовком X-Telegram-Bot-Api-Secret-Token
+	SendInterval  time.Duration // как часто отправлять очередь
+}
+
 func Load() Config {
 	return Config{
 		HTTPAddr:          env("HTTP_ADDR", ":8080"),
@@ -67,13 +83,25 @@ func Load() Config {
 		CORSOrigins:       strings.Split(env("CORS_ORIGINS", "*"), ","),
 		ChatRateLimit:     envInt("CHAT_RATE_LIMIT", 20),
 		GenerateRateLimit: envInt("GENERATE_RATE_LIMIT", 5),
+		WriteRateLimit:    envInt("WRITE_RATE_LIMIT", 60),
 		MetricsToken:      os.Getenv("METRICS_TOKEN"),
-		Production:        strings.EqualFold(env("APP_ENV", "development"), "production"),
+		NotifyInterval:    envDuration("NOTIFY_INTERVAL", 15*time.Minute),
+		RateLimitBackend:  strings.ToLower(env("RATE_LIMIT_BACKEND", "postgres")),
+		PublicURL:         strings.TrimRight(os.Getenv("PUBLIC_URL"), "/"),
+		Telegram: TelegramConfig{
+			BotToken:      os.Getenv("TELEGRAM_BOT_TOKEN"),
+			APIURL:        env("TELEGRAM_API_URL", "https://api.telegram.org"),
+			WebhookURL:    os.Getenv("TELEGRAM_WEBHOOK_URL"),
+			WebhookSecret: os.Getenv("TELEGRAM_WEBHOOK_SECRET"),
+			SendInterval:  envDuration("TELEGRAM_SEND_INTERVAL", 5*time.Second),
+		},
+		Production: strings.EqualFold(env("APP_ENV", "development"), "production"),
 		SupportContacts: env("SUPPORT_CONTACTS",
 			"Психологическая служба университета: psy@university.example, +7 (800) 000-00-00 (пн–пт 9:00–18:00). "+
 				"Если вам прямо сейчас очень тяжело или есть угроза жизни — позвоните 112 или на бесплатный телефон доверия 8-800-2000-122."),
 		LLM: LLMConfig{
 			Provider:              env("LLM_PROVIDER", "mock"),
+			MockDelay:             envDuration("MOCK_LLM_DELAY", 15*time.Millisecond),
 			AnthropicModel:        env("ANTHROPIC_MODEL", "claude-opus-5-5"),
 			AnthropicChatEffort:   env("ANTHROPIC_CHAT_EFFORT", "low"),
 			AnthropicPlanEffort:   env("ANTHROPIC_PLAN_EFFORT", "high"),
@@ -102,6 +130,12 @@ func (c Config) Problems() []string {
 	}
 	if c.IntegrationKey == DevIntegrationKey || len(c.IntegrationKey) < 24 {
 		out = append(out, "INTEGRATION_API_KEY: задайте случайный ключ длиной от 24 символов")
+	}
+	if c.Telegram.WebhookURL != "" && len(c.Telegram.WebhookSecret) < 16 {
+		out = append(out, "TELEGRAM_WEBHOOK_SECRET: для вебхука задайте секрет длиной от 16 символов")
+	}
+	if c.RateLimitBackend != "" && c.RateLimitBackend != "postgres" && c.RateLimitBackend != "memory" {
+		out = append(out, "RATE_LIMIT_BACKEND: допустимо postgres или memory")
 	}
 	for _, o := range c.CORSOrigins {
 		if strings.TrimSpace(o) == "*" {

@@ -1,0 +1,51 @@
+# Ежедневная резервная копия базы в PVC (pg_dump в формате custom, хранится BACKUP_KEEP копий).
+# Копии стоит дополнительно увозить в объектное хранилище — см. docs/OPERATIONS.md.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pulse-career-backups
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 20Gi } }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pulse-career-backup
+spec:
+  schedule: "30 0 * * *"          # 03:30 МСК (время кластера — UTC)
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          securityContext: { runAsNonRoot: true, runAsUser: 999, fsGroup: 999 }
+          containers:
+            - name: backup
+              image: pgvector/pgvector:pg16      # та же мажорная версия pg_dump, что и у сервера
+              command: ["/bin/bash", "-ceu"]
+              args:
+                - |
+                  ts=$(date -u +%Y%m%dT%H%M%SZ)
+                  out=/backups/pulse-$ts.dump
+                  pg_dump --format=custom --no-owner --no-privileges --dbname="$DATABASE_URL" --file="$out.part"
+                  pg_restore --list "$out.part" > /dev/null      # архив читается
+                  mv "$out.part" "$out"
+                  sha256sum "$out" > "$out.sha256"
+                  ls -1t /backups/pulse-*.dump | tail -n +$((BACKUP_KEEP + 1)) | while read -r f; do rm -f -- "$f" "$f.sha256"; done
+                  echo "backup ok: $out ($(du -h "$out" | cut -f1))"
+              env:
+                - name: BACKUP_KEEP
+                  value: "14"
+                - name: DATABASE_URL
+                  valueFrom: { secretKeyRef: { name: pulse-career, key: DATABASE_URL } }
+              volumeMounts:
+                - { name: backups, mountPath: /backups }
+          volumes:
+            - name: backups
+              persistentVolumeClaim: { claimName: pulse-career-backups }

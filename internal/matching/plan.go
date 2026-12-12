@@ -3,6 +3,7 @@ package matching
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -20,13 +21,13 @@ type Candidate struct {
 // BuildCandidates готовит до n кандидатов с курсами, мероприятиями и вакансиями.
 func BuildCandidates(cat *Catalog, p *domain.StudentProfile, skills map[string]float64, n int, semantic map[string]float64) []Candidate {
 	ranked := RankRolesWith(cat, p, skills, semantic)
-	picks := SelectDiverse(ranked, n, p.DislikedRole)
+	picks := SelectDiverse(ranked, n, append(append([]string(nil), p.DislikedRole...), DislikedRoleIDs(p.Ratings)...))
 	out := make([]Candidate, 0, len(picks))
 	for _, pk := range picks {
 		out = append(out, Candidate{
 			Pick:      pk,
-			Courses:   PickCourses(cat, pk.Gaps, p.PreferFormat, 4),
-			Events:    PickEvents(cat, pk.RoleID, pk.Gaps, 120*24*time.Hour, 2),
+			Courses:   PickCoursesFor(cat, pk.Gaps, p, 4),
+			Events:    PickEvents(cat, pk.RoleID, pk.Gaps, 120*24*time.Hour, 2, p),
 			Vacancies: PickVacancies(cat, pk.RoleID, skills, p, 2),
 		})
 	}
@@ -77,6 +78,12 @@ func RuleBasedPlan(cat *Catalog, c Candidate, p *domain.StudentProfile) domain.T
 	}
 	t.Summary = DefaultSummary(cat, c)
 	t.Rationale = DefaultRationale(c)
+	switch hook, skill := PersonalHook(cat, r, p); {
+	case hook != "" && skill != "":
+		t.Rationale = "Из твоего рассказа: «" + hook + "» — в этой роли пригодится то же умение: " + skill + ". " + t.Rationale
+	case hook != "":
+		t.Rationale = "Из твоего рассказа: «" + hook + "» — это близко к задачам роли. " + t.Rationale
+	}
 
 	week := 1
 	order := 1
@@ -123,6 +130,11 @@ func RuleBasedPlan(cat *Catalog, c Candidate, p *domain.StudentProfile) domain.T
 			Description: fmt.Sprintf("Откликнуться: твой профиль уже покрывает ~%d%% требований.", int(math.Min(v.Coverage, 1)*100)),
 			WeekFrom:    week, WeekTo: week + 1,
 		})
+	}
+	// мероприятия привязаны к датам и могут оказаться позже курсов — показываем шаги в порядке недель
+	sort.SliceStable(t.Steps, func(i, j int) bool { return t.Steps[i].WeekFrom < t.Steps[j].WeekFrom })
+	for i := range t.Steps {
+		t.Steps[i].Order = i + 1
 	}
 	return t
 }

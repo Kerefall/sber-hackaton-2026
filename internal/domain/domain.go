@@ -2,6 +2,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"errors"
 	"time"
 )
@@ -20,9 +21,10 @@ var (
 type UserRole string
 
 const (
-	RoleStudent UserRole = "student"
-	RoleCurator UserRole = "curator" // карьерный консультант / методист
-	RoleAdmin   UserRole = "admin"
+	RoleStudent   UserRole = "student"
+	RoleCurator   UserRole = "curator"   // карьерный консультант: работает со студентами
+	RoleMethodist UserRole = "methodist" // методист: каталог и задачи навыков, без доступа к данным студентов
+	RoleAdmin     UserRole = "admin"
 )
 
 type User struct {
@@ -79,8 +81,10 @@ type StudentProfile struct {
 	PreferFormat string       `json:"prefer_format"`  // online | offline | any
 	WeeklyHours  int          `json:"weekly_hours"`   // сколько часов в неделю готов учиться
 	Completeness float64      `json:"completeness"`
-	Missing      []string     `json:"missing"`
-	UpdatedAt    time.Time    `json:"updated_at"`
+	// Ratings — личные оценки студента (лайки/дизлайки); заполняется при подборе, в базе профиля не хранится.
+	Ratings   *RatingPrefs `json:"-"`
+	Missing   []string     `json:"missing"`
+	UpdatedAt time.Time    `json:"updated_at"`
 }
 
 // ---------- Результаты тестов ----------
@@ -212,6 +216,14 @@ type SessionState struct {
 	// Quiz — идущий мини-тест soft skills (nil — теста нет); QuizDone — тест в этой беседе пройден.
 	Quiz     *QuizState `json:"quiz,omitempty"`
 	QuizDone bool       `json:"quiz_done,omitempty"`
+	// Interview — идущее в чате тренировочное собеседование (nil — нет).
+	Interview *InterviewChatState `json:"interview,omitempty"`
+}
+
+// InterviewChatState — собеседование тренажёра, которое идёт прямо в беседе.
+type InterviewChatState struct {
+	ID        string `json:"id"`
+	RoleTitle string `json:"role_title"`
 }
 
 // QuizState — прогресс мини-теста soft skills внутри беседы.
@@ -278,8 +290,22 @@ type Trajectory struct {
 	Source     string             `json:"source"` // llm | rules
 	Steps      []TrajectoryStep   `json:"steps"`
 	Progress   float64            `json:"progress"`
+	StartedAt  *time.Time         `json:"started_at,omitempty"`  // когда траекторию приняли (status=active)
+	ReplacedBy string             `json:"replaced_by,omitempty"` // новая версия после перестройки
+	Pace       *Pace              `json:"pace,omitempty"`        // темп прохождения (вычисляется)
 	CreatedAt  time.Time          `json:"created_at"`
 	UpdatedAt  time.Time          `json:"updated_at"`
+}
+
+// Pace — насколько студент успевает по плану принятой траектории.
+type Pace struct {
+	Status      string `json:"status"`       // on_track | behind | ahead | finished | not_started
+	CurrentWeek int    `json:"current_week"` // неделя с момента старта (с 1)
+	PlannedWeek int    `json:"planned_week"` // неделя, на которой стоит первый незавершённый шаг
+	WeeksBehind int    `json:"weeks_behind"` // > 0 — отставание
+	Overdue     int    `json:"overdue"`      // шаги, срок которых прошёл, а они не сделаны
+	WeeksLeft   int    `json:"weeks_left"`   // сколько недель плана осталось
+	Hint        string `json:"hint"`
 }
 
 type StepKind string
@@ -306,6 +332,8 @@ type TrajectoryStep struct {
 	CompletedAt  *time.Time `json:"completed_at,omitempty"`
 	URL          string     `json:"url,omitempty"`
 	StartsAt     *time.Time `json:"starts_at,omitempty"`
+	// Stale — шаг устарел: past (мероприятие прошло), unavailable (курс снят), closed (вакансия закрыта).
+	Stale string `json:"stale,omitempty"`
 }
 
 type SkillGap struct {
@@ -316,16 +344,93 @@ type SkillGap struct {
 	Weight   float64 `json:"weight"`
 }
 
+// ---------- Запись на мероприятия и уведомления ----------
+
+type EventRegistration struct {
+	ID        string    `json:"id"`
+	EventID   string    `json:"event_id"`
+	UserID    string    `json:"user_id"`
+	Status    string    `json:"status"`             // registered | waitlisted | cancelled | attended | no_show
+	Position  int       `json:"position,omitempty"` // место в листе ожидания (с 1)
+	QueueNo   int64     `json:"-"`
+	QueuedAt  time.Time `json:"queued_at"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	// для списков
+	EventTitle    string     `json:"event_title,omitempty"`
+	EventStartsAt *time.Time `json:"event_starts_at,omitempty"`
+	UserName      string     `json:"user_name,omitempty"`
+	UserEmail     string     `json:"user_email,omitempty"`
+}
+
+// EventAvailability — свободные места и состояние записи текущего пользователя.
+type EventAvailability struct {
+	Event      *Event `json:"event"`
+	Capacity   int    `json:"capacity"`   // 0 — без ограничений
+	Registered int    `json:"registered"` // занятые места
+	SeatsLeft  int    `json:"seats_left"` // -1 — без ограничений
+	Waitlist   int    `json:"waitlist"`
+	MyStatus   string `json:"my_status,omitempty"`
+	MyPosition int    `json:"my_position,omitempty"`
+}
+
+type Notification struct {
+	ID        string     `json:"id"`
+	UserID    string     `json:"-"`
+	Kind      string     `json:"kind"` // event_seat | event_reminder | step_overdue | weekly_digest | new_vacancy ...
+	Title     string     `json:"title"`
+	Body      string     `json:"body"`
+	RefKind   string     `json:"ref_kind,omitempty"`
+	RefID     string     `json:"ref_id,omitempty"`
+	DedupKey  string     `json:"-"`
+	ReadAt    *time.Time `json:"read_at,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+}
+
+// ---------- Портфолио ----------
+
+type PortfolioItem struct {
+	ID          string    `json:"id"`
+	UserID      string    `json:"-"`
+	Kind        string    `json:"kind"` // project | course | event | experience | achievement
+	Title       string    `json:"title"`
+	Description string    `json:"description"`
+	URL         string    `json:"url,omitempty"`
+	Skills      []string  `json:"skills"`
+	Source      string    `json:"source"` // manual | trajectory | resume
+	RefKind     string    `json:"ref_kind,omitempty"`
+	RefID       string    `json:"ref_id,omitempty"`
+	OccurredAt  time.Time `json:"occurred_at"`
+	Hidden      bool      `json:"hidden"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
 // ---------- Обратная связь, безопасность, учёт LLM ----------
 
+// RatingPrefs — последние оценки студента по объектам: +1 нравится, −1 не нравится.
+type RatingPrefs struct {
+	Roles     map[string]int // оценка роли
+	Plans     map[string]int // оценка траектории — по id её роли
+	Courses   map[string]int
+	Events    map[string]int
+	Vacancies map[string]int
+}
+
 type Feedback struct {
-	ID         string    `json:"id"`
-	UserID     string    `json:"user_id"`
-	TargetType string    `json:"target_type"` // message | trajectory | step | role
-	TargetID   string    `json:"target_id"`
-	Rating     int       `json:"rating"` // -1 | 1 или 1..5
-	Comment    string    `json:"comment"`
-	CreatedAt  time.Time `json:"created_at"`
+	ID         string `json:"id"`
+	UserID     string `json:"user_id"`
+	TargetType string `json:"target_type"` // message | trajectory | step | role | course | event | vacancy
+	TargetID   string `json:"target_id"`
+	// Оценка задаётся одним из способов: Vote ("like" | "dislike") или Stars (1..5).
+	// Rating — прежнее поле: -1 / 1 — голос, 2..5 — звёзды; в ответе — сохранённое значение шкалы.
+	Vote      string    `json:"vote,omitempty"`
+	Stars     int       `json:"stars,omitempty"`
+	Rating    int       `json:"rating"`
+	Scale     string    `json:"scale"` // vote | stars
+	Sign      int       `json:"sign"`  // -1 не нравится, 0 нейтрально, 1 нравится
+	Comment   string    `json:"comment"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type SafetyFlag struct {
@@ -347,4 +452,22 @@ type LLMUsage struct {
 	LatencyMS    int64  `json:"latency_ms"`
 	UserID       string `json:"user_id"`
 	OK           bool   `json:"ok"`
+}
+
+// ---------- Подтверждение навыков ----------
+
+// SkillCheckAttempt — попытка подтвердить навык мини-задачами.
+type SkillCheckAttempt struct {
+	ID         string          `json:"id"`
+	UserID     string          `json:"-"`
+	Skill      string          `json:"skill"`
+	Items      json.RawMessage `json:"-"`
+	Answers    json.RawMessage `json:"-"`
+	Correct    int             `json:"correct"`
+	Total      int             `json:"total"`
+	Level      *float64        `json:"level,omitempty"`
+	Status     string          `json:"status"` // started | finished
+	StartedAt  time.Time       `json:"started_at"`
+	ExpiresAt  time.Time       `json:"expires_at"`
+	FinishedAt *time.Time      `json:"finished_at,omitempty"`
 }

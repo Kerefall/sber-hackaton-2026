@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pulse/career-assistant/internal/domain"
+	"github.com/pulse/career-assistant/internal/matching"
 	"github.com/pulse/career-assistant/internal/service"
 	"github.com/pulse/career-assistant/internal/storage"
 )
@@ -80,6 +81,7 @@ func Run(ctx context.Context, store *storage.Store, svc *service.Service, log *s
 	}{
 		{"admin@pulse.local", env("SEED_ADMIN_PASSWORD", "admin12345"), "Администратор платформы", domain.RoleAdmin, os.Getenv("SEED_ADMIN_PASSWORD") != ""},
 		{"curator@pulse.local", env("SEED_CURATOR_PASSWORD", "curator12345"), "Карьерный консультант", domain.RoleCurator, os.Getenv("SEED_CURATOR_PASSWORD") != ""},
+		{"methodist@pulse.local", env("SEED_METHODIST_PASSWORD", "methodist12345"), "Методист каталога", domain.RoleMethodist, os.Getenv("SEED_METHODIST_PASSWORD") != ""},
 		{"student@pulse.local", env("SEED_STUDENT_PASSWORD", "student12345"), "Алина Демо", domain.RoleStudent, os.Getenv("SEED_STUDENT_PASSWORD") != ""},
 	}
 	var seeded []string
@@ -132,4 +134,63 @@ func env(k, def string) string {
 		return v
 	}
 	return def
+}
+
+// OfflineCatalog собирает каталог из демо-данных без базы — для офлайн-проверок качества.
+// Вместо UUID используются внешние коды (r-data-analyst, c-sql-start…), даты мероприятий отсчитываются от now.
+func OfflineCatalog(now time.Time) (*matching.Catalog, error) {
+	var f seedFile
+	if err := json.Unmarshal(catalogJSON, &f); err != nil {
+		return nil, fmt.Errorf("seed json: %w", err)
+	}
+	probe := matching.NewCatalog(f.Skills, nil, nil, nil, nil)
+	norm := func(s string) string {
+		if id, ok := probe.NormalizeSkill(s); ok {
+			return id
+		}
+		return s
+	}
+	for i := range f.Roles {
+		f.Roles[i].ID = f.Roles[i].ExternalID
+		for j := range f.Roles[i].Skills {
+			f.Roles[i].Skills[j].Skill = norm(f.Roles[i].Skills[j].Skill)
+		}
+	}
+	for i := range f.Courses {
+		c := &f.Courses[i]
+		c.ID, c.IsActive = c.ExternalID, true
+		for j := range c.Skills {
+			c.Skills[j].Skill = norm(c.Skills[j].Skill)
+			if c.Skills[j].Gain <= 0 {
+				c.Skills[j].Gain = 1
+			}
+		}
+	}
+	day := now.Truncate(24 * time.Hour)
+	events := make([]domain.Event, 0, len(f.Events))
+	for _, e := range f.Events {
+		ev := e.Event
+		ev.ID = ev.ExternalID
+		ev.StartsAt = day.AddDate(0, 0, e.InDays).Add(time.Duration(e.Hour) * time.Hour)
+		for j := range ev.Skills {
+			ev.Skills[j] = norm(ev.Skills[j])
+		}
+		events = append(events, ev)
+	}
+	vacancies := make([]domain.Vacancy, 0, len(f.Vacancies))
+	for _, v := range f.Vacancies {
+		vv := v.Vacancy
+		vv.ID, vv.IsActive = vv.ExternalID, true
+		if vv.RoleID == "" {
+			vv.RoleID = v.RoleExternalID
+		}
+		if vv.PublishedAt.IsZero() {
+			vv.PublishedAt = now
+		}
+		for j := range vv.Skills {
+			vv.Skills[j].Skill = norm(vv.Skills[j].Skill)
+		}
+		vacancies = append(vacancies, vv)
+	}
+	return matching.NewCatalog(f.Skills, f.Roles, f.Courses, events, vacancies), nil
 }

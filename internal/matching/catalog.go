@@ -24,6 +24,8 @@ type Catalog struct {
 	vacancyByID map[string]*domain.Vacancy
 	aliasIndex  map[string]string // нормализованное имя/синоним -> id навыка
 	LoadedAt    time.Time
+	ratings     map[string]Rating // общие оценки студентов
+	RatingsAt   time.Time
 }
 
 func NewCatalog(skills []domain.Skill, roles []domain.JobRole, courses []domain.Course, events []domain.Event, vacancies []domain.Vacancy) *Catalog {
@@ -103,6 +105,7 @@ func (c *Catalog) NormalizeSkill(name string) (string, bool) {
 // FindSkillsInText ищет упоминания навыков (по названиям и синонимам) в свободном тексте.
 func (c *Catalog) FindSkillsInText(text string) []string {
 	norm := " " + NormalizeText(text) + " "
+	words := strings.Fields(norm)
 	seen := map[string]bool{}
 	var out []string
 	for alias, id := range c.aliasIndex {
@@ -110,12 +113,54 @@ func (c *Catalog) FindSkillsInText(text string) []string {
 			continue
 		}
 		if strings.Contains(norm, " "+alias+" ") || (len([]rune(alias)) >= 5 && strings.Contains(norm, " "+alias)) ||
-			(aliasStem(alias) != "" && strings.Contains(norm, " "+aliasStem(alias))) {
+			(aliasStem(alias) != "" && strings.Contains(norm, " "+aliasStem(alias))) || phraseMatch(words, alias) {
 			seen[id] = true
 			out = append(out, id)
 		}
 	}
 	return out
+}
+
+// phraseMatch — многословный синоним в другой словоформе: «информационная безопасность» находит
+// «по информационной безопасности», «компьютерные сети» — «компьютерных сетей». Каждое слово сравнивается
+// по основе (без окончания из гласных), короткие слова и предлоги — целиком.
+func phraseMatch(words []string, alias string) bool {
+	parts := strings.Fields(alias)
+	if len(parts) < 2 {
+		return false
+	}
+	stems := make([]string, len(parts))
+	for i, p := range parts {
+		stems[i] = phraseStem(p)
+	}
+	for start := 0; start+len(stems) <= len(words); start++ {
+		ok := true
+		for i, st := range stems {
+			w := words[start+i]
+			if len([]rune(st)) < 3 {
+				ok = w == parts[i]
+			} else {
+				ok = strings.HasPrefix(w, st) && len([]rune(w))-len([]rune(st)) <= 3
+			}
+			if !ok {
+				break
+			}
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
+}
+
+// phraseStem отрезает до двух конечных гласных (и й, ь), оставляя не меньше 3 букв.
+func phraseStem(w string) string {
+	r := []rune(w)
+	cut := 0
+	for cut < 2 && len(r)-cut > 3 && strings.ContainsRune("аеиоуыэюяйь", r[len(r)-1-cut]) {
+		cut++
+	}
+	return string(r[:len(r)-cut])
 }
 
 // aliasStem — основа однословного русского синонима для поиска в другой словоформе:

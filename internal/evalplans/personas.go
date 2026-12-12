@@ -1,0 +1,101 @@
+package evalplans
+
+import "github.com/pulse/career-assistant/internal/domain"
+
+// Personas — профили для проверки. Они покрывают разные направления, ограничения (формат,
+// мало времени), отвергнутые роли и пустой профиль. Ожидания сформулированы по каталогу демо-данных.
+func Personas() []Persona {
+	return []Persona{
+		{
+			ID: "economist-numbers", Description: "3 курс экономики, любит цифры, уверенный Excel",
+			Profile: domain.StudentProfile{University: "НИУ ВШЭ", Specialty: "Экономика", CourseYear: 3,
+				About:     "Люблю копаться в цифрах и находить закономерности, делал курсовую по анализу продаж в Excel",
+				Goals:     "Хочу работать с данными в крупной компании",
+				Interests: []string{"анализ данных", "финансы", "математика"}, Values: []string{"высокий доход", "карьерный рост"},
+				PreferFormat: "any", WeeklyHours: 8},
+			Skills:      map[string]float64{"excel": 3, "statistics": 2, "sql": 1, "critical_thinking": 3, "attention_to_detail": 3},
+			ExpectAreas: []string{"data", "finance", "business"},
+			Mentions:    []string{"цифры", "закономерности", "Excel", "продажи", "данные", "экономика"},
+		},
+		{
+			ID: "designer-online", Description: "рисует, хочет в дизайн, учится только онлайн",
+			Profile: domain.StudentProfile{Specialty: "Филология", CourseYear: 2, City: "Томск",
+				About:     "Рисую иллюстрации, оформляю посты для студенческого клуба, нравится делать удобные интерфейсы",
+				Interests: []string{"дизайн", "творчество", "психология"}, Values: []string{"творчество", "гибкий график"},
+				Constraints: []string{"только онлайн"}, PreferFormat: "online", WeeklyHours: 6},
+			Skills:      map[string]float64{"graphic_design": 2, "figma": 1, "creativity": 4, "empathy": 3},
+			ExpectAreas: []string{"design"},
+			Mentions:    []string{"рисую", "иллюстрации", "интерфейсы", "посты", "дизайн", "творчество"},
+		},
+		{
+			ID: "coder-busy", Description: "программирует, но работает и может учиться 3 часа в неделю",
+			Profile: domain.StudentProfile{Specialty: "Прикладная информатика", CourseYear: 2,
+				About:     "Пишу на Python ботов для Telegram, подрабатываю в кафе, поэтому времени мало",
+				Interests: []string{"программирование", "технологии"}, Values: []string{"удалённая работа"},
+				PreferFormat: "any", WeeklyHours: 3},
+			Skills:      map[string]float64{"python": 2, "git": 1, "linux": 1},
+			ExpectAreas: []string{"it"},
+			Mentions:    []string{"Python", "боты", "Telegram", "программирование", "подработка"},
+		},
+		{
+			ID: "smm-writer", Description: "ведёт блог, любит тексты и соцсети",
+			Profile: domain.StudentProfile{Specialty: "Журналистика", CourseYear: 1,
+				About:     "Веду блог о книгах, пишу тексты для паблика факультета, разбираюсь в соцсетях",
+				Interests: []string{"тексты", "медиа", "маркетинг"}, Values: []string{"творчество", "гибкий график"}, WeeklyHours: 6},
+			Skills:      map[string]float64{"copywriting": 3, "smm": 2, "creativity": 3, "communication": 3},
+			ExpectAreas: []string{"marketing"},
+			Mentions:    []string{"блог", "тексты", "соцсети", "паблик", "книги"},
+		},
+		{
+			ID: "people-helper", Description: "психолог, хочет помогать людям и учить",
+			Profile: domain.StudentProfile{Specialty: "Психология", CourseYear: 4,
+				About:     "Волонтёрю наставником для первокурсников, провожу тренинги, люблю объяснять сложное простыми словами",
+				Interests: []string{"психология", "помощь людям", "обучение"}, Values: []string{"польза людям", "работа в команде"}, WeeklyHours: 8},
+			Skills:      map[string]float64{"empathy": 4, "communication": 4, "presentation": 3, "teaching": 2},
+			ExpectAreas: []string{"hr", "education"},
+			Mentions:    []string{"наставник", "первокурсники", "тренинги", "объяснять", "психология", "люди"},
+		},
+		{
+			ID: "data-but-not-analyst", Description: "любит данные, но отверг роль аналитика данных",
+			Profile: domain.StudentProfile{Specialty: "Математика", CourseYear: 3,
+				About:        "Математика нравится, но сидеть весь день над отчётами не хочу — интересны модели и алгоритмы",
+				Interests:    []string{"математика", "анализ данных", "исследования"},
+				DislikedRole: []string{"r-data-analyst"}, WeeklyHours: 10},
+			Skills:      map[string]float64{"python": 2, "statistics": 3, "sql": 2},
+			ExpectAreas: []string{"data"},
+			Mentions:    []string{"математика", "модели", "алгоритмы"},
+		},
+		{
+			ID: "empty-profile", Description: "почти пустой профиль: только курс",
+			Profile: domain.StudentProfile{CourseYear: 1},
+			Skills:  map[string]float64{},
+		},
+		{
+			ID: "gamer", Description: "играет и придумывает настолки",
+			Profile: domain.StudentProfile{Specialty: "Дизайн среды", CourseYear: 2,
+				About:     "Придумываю настольные игры для друзей, много играю и разбираю, почему одни механики работают, а другие нет",
+				Interests: []string{"игры", "творчество", "тексты"}, Values: []string{"творчество"}, WeeklyHours: 6},
+			Skills:      map[string]float64{"creativity": 4, "game_design": 1, "critical_thinking": 3},
+			ExpectAreas: []string{"games"},
+			Mentions:    []string{"настольные", "игры", "механики", "придумываю"},
+		},
+		{
+			ID: "security", Description: "участвует в CTF, интересуется безопасностью",
+			Profile: domain.StudentProfile{Specialty: "Информационная безопасность", CourseYear: 2,
+				About:     "Участвую в CTF-соревнованиях, настраиваю домашний сервер на Linux, интересно, как ломают и защищают системы",
+				Interests: []string{"безопасность", "технологии", "инженерия"}, Values: []string{"стабильность"}, WeeklyHours: 8},
+			Skills:      map[string]float64{"linux": 2, "networks": 2, "infosec": 1, "attention_to_detail": 4},
+			ExpectAreas: []string{"security"},
+			Mentions:    []string{"CTF", "сервер", "Linux", "защищают", "безопасность"},
+		},
+		{
+			ID: "organizer", Description: "староста, организует мероприятия, хочет управлять",
+			Profile: domain.StudentProfile{Specialty: "Менеджмент", CourseYear: 3,
+				About:     "Староста группы, организовал фестиваль на 300 человек, люблю договариваться и доводить дела до конца",
+				Interests: []string{"управление", "организация", "бизнес"}, Values: []string{"карьерный рост", "влияние на продукт"}, WeeklyHours: 6},
+			Skills:      map[string]float64{"leadership": 4, "negotiation": 3, "time_management": 3, "communication": 4},
+			ExpectAreas: []string{"management", "product"},
+			Mentions:    []string{"староста", "фестиваль", "организовал", "договариваться", "управление"},
+		},
+	}
+}

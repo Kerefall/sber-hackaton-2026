@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pulse/career-assistant/internal/domain"
 	"github.com/pulse/career-assistant/internal/llm"
@@ -32,7 +33,7 @@ func (s *Service) GenerateTrajectories(ctx context.Context, userID string, in Ge
 		in.Count = 3
 	}
 	// генерация — самый дорогой вызов LLM: ограничиваем частоту на пользователя
-	if !s.genLimiter.Allow(userID) {
+	if !s.genLimiter.Allow(ctx, userID) {
 		return nil, domain.ErrRateLimited
 	}
 	cat, p, skills, as, err := s.studentContext(ctx, userID)
@@ -62,7 +63,7 @@ func (s *Service) GenerateTrajectories(ctx context.Context, userID string, in Ge
 		res.Warnings = append(res.Warnings, "Профиль заполнен меньше чем на 30% — траектории будут точнее после короткой беседы с ассистентом.")
 	}
 
-	llmPlans, err := s.llmPlans(ctx, cat, p, skills, as, cands, cs, userID)
+	llmPlans, arm, err := s.llmPlans(ctx, cat, p, skills, as, cands, cs, userID)
 	switch {
 	case err == nil:
 		used := 0
@@ -96,6 +97,13 @@ func (s *Service) GenerateTrajectories(ctx context.Context, userID string, in Ge
 		return nil, err
 	}
 	metrics.Trajectories.Inc(res.Source)
+	if arm != nil {
+		ids := make([]string, len(plans))
+		for i := range plans {
+			ids[i] = plans[i].ID
+		}
+		s.recordExposure(ctx, arm, userID, "trajectory", ids, res.Source != "rules")
+	}
 	for i := range plans {
 		s.enrich(cat, &plans[i])
 	}
@@ -155,7 +163,7 @@ func planSchema(roleIDs []string) map[string]any {
 }
 
 func (s *Service) llmPlans(ctx context.Context, cat *matching.Catalog, p *domain.StudentProfile, skills map[string]float64,
-	as []domain.Assessment, cands []matching.Candidate, cs *domain.ChatSession, userID string) (map[string]llmTrajectory, error) {
+	as []domain.Assessment, cands []matching.Candidate, cs *domain.ChatSession, userID string) (map[string]llmTrajectory, *ExperimentArm, error) {
 
 	var b strings.Builder
 	b.WriteString(profileBlock(cat, p, skills, as))
@@ -204,21 +212,22 @@ func (s *Service) llmPlans(ctx context.Context, cat *matching.Catalog, p *domain
 	}
 	req := llm.Request{SystemStatic: promptPlan, SystemDynamic: b.String(), Purpose: "plan", UserID: userID, MaxTokens: 12000,
 		Messages: []llm.Message{{Role: "user", Content: "Составь персональные траектории для этого студента по кандидатам выше."}}}
+	arm := s.applyExperiment(ctx, "plan", userID, &req)
 	raw, _, err := s.llm.CompleteJSON(ctx, req, planSchema(roleIDs))
 	if err != nil {
-		return nil, err
+		return nil, arm, err
 	}
 	var out struct {
 		Trajectories []llmTrajectory `json:"trajectories"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, err
+		return nil, arm, err
 	}
 	m := map[string]llmTrajectory{}
 	for _, t := range out.Trajectories {
 		m[t.RoleID] = t
 	}
-	return m, nil
+	return m, arm, nil
 }
 
 // mergePlan проверяет ответ модели на «галлюцинации»: каждый ref_id должен входить в набор
@@ -308,6 +317,7 @@ func (s *Service) enrich(cat *matching.Catalog, t *domain.Trajectory) {
 		if st.Status == "done" {
 			done++
 		}
+		st.Stale = stepStale(cat, st)
 		switch st.Kind {
 		case domain.StepCourse:
 			if c := cat.Course(st.RefID); c != nil {
@@ -328,6 +338,7 @@ func (s *Service) enrich(cat *matching.Catalog, t *domain.Trajectory) {
 	if len(t.Steps) > 0 {
 		t.Progress = float64(int(float64(done)/float64(len(t.Steps))*100)) / 100
 	}
+	t.Pace = computePace(t, time.Now())
 }
 
 // ---------- Управление траекториями ----------
@@ -415,8 +426,19 @@ func (s *Service) SetStepStatus(ctx context.Context, userID, stepID, status stri
 				}); err != nil {
 					return nil, err
 				}
+				s.addAutoPortfolio(ctx, courseItem(userID, c))
 			}
 		}
+	}
+	// мини-проект из траектории попадает в портфолио — студенту останется добавить ссылку
+	if status == "done" && st.Kind == domain.StepAction && strings.HasPrefix(st.Title, "Мини-проект") {
+		t, _ := s.store.GetTrajectory(ctx, st.TrajectoryID)
+		title := st.Title
+		if t != nil && t.RoleTitle != "" {
+			title = "Мини-проект: " + t.RoleTitle
+		}
+		s.addAutoPortfolio(ctx, domain.PortfolioItem{UserID: userID, Kind: "project", Title: title, Description: st.Description,
+			Skills: st.Skills, RefKind: "step", RefID: st.ID})
 	}
 	return s.GetTrajectory(ctx, userID, domain.RoleStudent, st.TrajectoryID)
 }
@@ -441,14 +463,173 @@ func applyCourse(p *domain.StudentProfile, c *domain.Course) {
 	}
 }
 
-func (s *Service) AddFeedback(ctx context.Context, f *domain.Feedback) error {
+// AddFeedback сохраняет оценку и возвращает, как она повлияет на подбор.
+// Шкала: −1 / 1 — не нравится / нравится; 2..5 — звёзды (2 — плохо, 3 — нейтрально, 4–5 — хорошо).
+func (s *Service) AddFeedback(ctx context.Context, f *domain.Feedback) (string, error) {
 	switch f.TargetType {
-	case "message", "trajectory", "step", "role":
+	case "message", "trajectory", "step", "role", "course", "event", "vacancy":
 	default:
-		return fmt.Errorf("%w: target_type: message|trajectory|step|role", domain.ErrValidation)
+		return "", fmt.Errorf("%w: target_type: message|trajectory|step|role|course|event|vacancy", domain.ErrValidation)
 	}
-	if f.Rating < -1 || f.Rating > 5 || f.Rating == 0 {
-		return fmt.Errorf("%w: rating: -1, 1..5", domain.ErrValidation)
+	if err := normalizeFeedback(f); err != nil {
+		return "", err
 	}
-	return s.store.AddFeedback(ctx, f)
+	if utf8.RuneCountInString(f.Comment) > 2000 {
+		return "", fmt.Errorf("%w: комментарий — до 2000 символов", domain.ErrValidation)
+	}
+	if !s.allowWrite(ctx, f.UserID) {
+		return "", domain.ErrRateLimited
+	}
+	cat, err := s.Catalog(ctx)
+	if err != nil {
+		return "", err
+	}
+	title := ""
+	switch f.TargetType {
+	case "role":
+		if r := cat.Role(f.TargetID); r != nil {
+			title = r.Title
+		}
+	case "course":
+		if c := cat.Course(f.TargetID); c != nil {
+			title = c.Title
+		}
+	case "vacancy":
+		if v := cat.Vacancy(f.TargetID); v != nil {
+			title = v.Title
+		}
+	case "event":
+		if e := cat.Event(f.TargetID); e != nil {
+			title = e.Title
+		} else if isUUID(f.TargetID) {
+			title = "мероприятие" // прошедшее мероприятие тоже можно оценить
+		}
+	default:
+		if isUUID(f.TargetID) {
+			title = "-"
+		}
+	}
+	if title == "" {
+		return "", fmt.Errorf("%w: объект %s %q не найден", domain.ErrNotFound, f.TargetType, f.TargetID)
+	}
+	if err := s.store.AddFeedback(ctx, f); err != nil {
+		return "", err
+	}
+	metrics.Feedback.Inc(f.TargetType, signName(f.Sign))
+	return feedbackEffect(f.TargetType, title, f.Sign), nil
+}
+
+// normalizeFeedback приводит оценку к одной шкале и считает её знак.
+// Способы: vote ("like" | "dislike"), stars (1..5) или прежнее rating (-1 / 1 — голос, 2..5 — звёзды).
+// «1 из 5» передаётся через stars: 1 — это дизлайк.
+func normalizeFeedback(f *domain.Feedback) error {
+	given := 0
+	for _, ok := range []bool{f.Vote != "", f.Stars != 0, f.Rating != 0} {
+		if ok {
+			given++
+		}
+	}
+	if given != 1 {
+		return fmt.Errorf("%w: укажите одно из полей: vote (like | dislike), stars (1..5) или rating", domain.ErrValidation)
+	}
+	switch {
+	case f.Vote != "":
+		switch strings.ToLower(strings.TrimSpace(f.Vote)) {
+		case "like", "up", "+1":
+			f.Rating, f.Sign = 1, 1
+		case "dislike", "down", "-1":
+			f.Rating, f.Sign = -1, -1
+		default:
+			return fmt.Errorf("%w: vote — like или dislike", domain.ErrValidation)
+		}
+		f.Scale = "vote"
+	case f.Stars != 0:
+		if f.Stars < 1 || f.Stars > 5 {
+			return fmt.Errorf("%w: stars — от 1 до 5", domain.ErrValidation)
+		}
+		f.Rating, f.Scale, f.Sign = f.Stars, "stars", starsSign(f.Stars)
+	default:
+		switch {
+		case f.Rating == -1 || f.Rating == 1:
+			f.Scale, f.Sign = "vote", f.Rating
+		case f.Rating >= 2 && f.Rating <= 5:
+			f.Scale, f.Sign = "stars", starsSign(f.Rating)
+		default:
+			return fmt.Errorf("%w: rating: -1 или 1 (не нравится / нравится), 2..5 — звёзды; для «1 из 5» используйте stars", domain.ErrValidation)
+		}
+	}
+	f.Vote, f.Stars = "", 0
+	if f.Scale == "stars" {
+		f.Stars = f.Rating
+	} else if f.Sign > 0 {
+		f.Vote = "like"
+	} else {
+		f.Vote = "dislike"
+	}
+	return nil
+}
+
+func starsSign(stars int) int {
+	switch {
+	case stars <= 2:
+		return -1
+	case stars >= 4:
+		return 1
+	}
+	return 0
+}
+
+func signName(sign int) string {
+	switch sign {
+	case -1:
+		return "dislike"
+	case 1:
+		return "like"
+	}
+	return "neutral"
+}
+
+func feedbackEffect(kind, title string, signValue int) string {
+	sign := signName(signValue)
+	if kind == "message" {
+		return "Спасибо! Оценки ответов помогают улучшать ассистента."
+	}
+	if sign == "neutral" {
+		return "Оценка сохранена. Нейтральная оценка на подбор не влияет."
+	}
+	like := sign == "like"
+	q := "«" + title + "»"
+	switch kind {
+	case "role":
+		if like {
+			return "Учтём: роль " + q + " поднимется в подборе."
+		}
+		return "Учтём: роль " + q + " больше не будет предлагаться в новых траекториях."
+	case "trajectory":
+		if like {
+			return "Учтём: планы по этой роли будут чуть выше в подборе."
+		}
+		return "Учтём: планы по этой роли опустятся в подборе. Если не устраивают шаги или сроки — нажмите «Перестроить»."
+	case "course":
+		if like {
+			return "Учтём: курс " + q + " будет предлагаться охотнее."
+		}
+		return "Учтём: курс " + q + " больше не попадёт в ваши новые планы. Если его оценят плохо многие студенты, он будет реже предлагаться и другим."
+	case "event":
+		if like {
+			return "Учтём: похожие мероприятия будут предлагаться охотнее."
+		}
+		return "Учтём: это мероприятие больше не попадёт в ваши планы."
+	case "vacancy":
+		if like {
+			return "Учтём: вакансия " + q + " будет выше в подборе."
+		}
+		return "Учтём: вакансия " + q + " больше не будет предлагаться."
+	case "step":
+		if like {
+			return "Учтём: такой шаг будет предлагаться охотнее."
+		}
+		return "Учтём: курс, мероприятие или вакансия из этого шага больше не попадут в ваши новые планы."
+	}
+	return "Оценка сохранена."
 }

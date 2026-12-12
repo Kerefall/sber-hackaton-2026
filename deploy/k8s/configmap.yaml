@@ -1,0 +1,24 @@
+# Несекретные настройки. Полный список переменных — в README («Конфигурация»).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pulse-career
+  labels: { app.kubernetes.io/name: pulse-career }
+data:
+  APP_ENV: production            # строгие проверки секретов, демо-пользователи не создаются
+  HTTP_ADDR: ":8080"
+  PUBLIC_URL: https://career.example.ru          # адрес API снаружи: ссылки календаря, вебхук
+  CORS_ORIGINS: https://pulse.example.ru         # домены фронтенда через запятую; * в production запрещён
+  RATE_LIMIT_BACKEND: postgres   # общие лимиты для всех реплик
+  SEED_ON_START: "true"          # каталог-образец в пустой базе; демо-пароли в production не создаются
+  NOTIFY_INTERVAL: 15m           # уведомления: каждая реплика запускает цикл, дубли отсекают ключи dedup
+  LLM_PROVIDER: anthropic        # anthropic | openai | mock
+  ANTHROPIC_MODEL: claude-opus-5-5
+  ANTHROPIC_CHAT_EFFORT: low
+  ANTHROPIC_PLAN_EFFORT: high
+  ANTHROPIC_FALLBACKS: "true"
+  LLM_TIMEOUT: 3m
+  EMBEDDINGS_PROVIDER: local     # local | voyage | openai | off
+  JWT_TTL: 72h
+  # Telegram: при нескольких репликах нужен вебхук (длинный опрос держит только одна реплика).
+  # TELEGRAM_WEBHOOK_URL: https://career.example.ru/api/v1/integrations/telegram/webhook

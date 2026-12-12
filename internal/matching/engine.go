@@ -134,6 +134,10 @@ func RankRolesWith(cat *Catalog, p *domain.StudentProfile, skills map[string]flo
 			score -= 0.4
 			m.Breakdown["disliked_in_dialog"] = -0.4
 		}
+		if d := roleFeedback(p.Ratings, r.ID); d != 0 {
+			score += d
+			m.Breakdown["feedback"] = d
+		}
 		m.Breakdown["hard_skills"] = round2(hard)
 		m.Breakdown["soft_skills"] = round2(soft)
 		m.Breakdown["interests"] = round2(interest)
@@ -230,8 +234,20 @@ type CourseRec struct {
 	Utility float64        `json:"utility"`
 }
 
-// PickCourses — жадное покрытие разрывов курсами с учётом длительности и формата.
+// PickCourses — жадное покрытие разрывов курсами с учётом длительности, формата и общих оценок студентов.
 func PickCourses(cat *Catalog, gaps []domain.SkillGap, prefFormat string, limit int) []CourseRec {
+	return pickCourses(cat, gaps, prefFormat, nil, limit)
+}
+
+// PickCoursesFor — то же с учётом личных оценок: курсы с дизлайком не предлагаются, с лайком — чуть выше.
+func PickCoursesFor(cat *Catalog, gaps []domain.SkillGap, p *domain.StudentProfile, limit int) []CourseRec {
+	if p == nil {
+		return pickCourses(cat, gaps, "", nil, limit)
+	}
+	return pickCourses(cat, gaps, p.PreferFormat, p.Ratings, limit)
+}
+
+func pickCourses(cat *Catalog, gaps []domain.SkillGap, prefFormat string, prefs *Prefs, limit int) []CourseRec {
 	remaining := map[string]float64{}
 	weight := map[string]float64{}
 	for _, g := range gaps {
@@ -246,7 +262,8 @@ func PickCourses(cat *Catalog, gaps []domain.SkillGap, prefFormat string, limit 
 		var bestCovers []string
 		for i := range cat.Courses {
 			c := &cat.Courses[i]
-			if used[c.ID] {
+			mine := itemSign(prefs, "course", c.ID)
+			if used[c.ID] || mine < 0 {
 				continue
 			}
 			u := 0.0
@@ -273,7 +290,14 @@ func PickCourses(cat *Catalog, gaps []domain.SkillGap, prefFormat string, limit 
 			u *= relevantGain / totalGain
 			u /= 1 + float64(c.DurationHours)/60
 			if prefFormat != "" && prefFormat != "any" && c.Format != prefFormat && c.Format != "hybrid" {
+				if prefFormat == "online" {
+					continue // очный курс студенту, который может только онлайн, не подходит
+				}
 				u *= 0.6
+			}
+			u *= cat.Rating("course", c.ID).factor()
+			if mine > 0 {
+				u *= 1.15
 			}
 			if u > bestU {
 				best, bestU, bestCovers = c, u, covers
@@ -298,7 +322,14 @@ func PickCourses(cat *Catalog, gaps []domain.SkillGap, prefFormat string, limit 
 }
 
 // PickEvents — ближайшие мероприятия с экспертами по роли или по навыкам-разрывам.
-func PickEvents(cat *Catalog, roleID string, gaps []domain.SkillGap, horizon time.Duration, limit int) []*domain.Event {
+// Мероприятия с личным дизлайком пропускаются, общий рейтинг сдвигает порядок.
+// Если студент учится только онлайн, очные мероприятия не предлагаются.
+func PickEvents(cat *Catalog, roleID string, gaps []domain.SkillGap, horizon time.Duration, limit int, p *domain.StudentProfile) []*domain.Event {
+	var prefs *Prefs
+	onlineOnly := false
+	if p != nil {
+		prefs, onlineOnly = p.Ratings, p.PreferFormat == "online"
+	}
 	gapSet := map[string]bool{}
 	for _, g := range gaps {
 		gapSet[g.Skill] = true
@@ -311,7 +342,8 @@ func PickEvents(cat *Catalog, roleID string, gaps []domain.SkillGap, horizon tim
 	deadline := time.Now().Add(horizon)
 	for i := range cat.Events {
 		e := &cat.Events[i]
-		if e.StartsAt.After(deadline) {
+		mine := itemSign(prefs, "event", e.ID)
+		if e.StartsAt.After(deadline) || mine < 0 || (onlineOnly && e.Format == "offline") {
 			continue
 		}
 		s := 0.0
@@ -326,6 +358,10 @@ func PickEvents(cat *Catalog, roleID string, gaps []domain.SkillGap, horizon tim
 			}
 		}
 		if s > 0 {
+			s *= cat.Rating("event", e.ID).factor()
+			if mine > 0 {
+				s += 0.5
+			}
 			list = append(list, scored{e, s})
 		}
 	}
@@ -356,7 +392,8 @@ func PickVacancies(cat *Catalog, roleID string, skills map[string]float64, p *do
 	var out []VacancyRec
 	for i := range cat.Vacancies {
 		v := &cat.Vacancies[i]
-		if v.RoleID != roleID {
+		mine := itemSign(p.Ratings, "vacancy", v.ID)
+		if v.RoleID != roleID || mine < 0 {
 			continue
 		}
 		var sum, w float64
@@ -381,6 +418,9 @@ func PickVacancies(cat *Catalog, roleID string, skills map[string]float64, p *do
 		}
 		if v.Level == "internship" {
 			cov += 0.1 // стажировка — более реалистичный первый шаг
+		}
+		if mine > 0 {
+			cov += 0.05
 		}
 		out = append(out, VacancyRec{Vacancy: v, ID: v.ID, Title: v.Title, Company: v.Company, Coverage: round2(cov)})
 	}

@@ -437,9 +437,13 @@ func (s *Server) feedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.UserID = claimsFrom(r).UserID
-	if err := s.svc.AddFeedback(r.Context(), &f); err != nil {
+	effect, err := s.svc.AddFeedback(r.Context(), &f)
+	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, 201, f)
+	writeJSON(w, 201, struct {
+		domain.Feedback
+		Effect string `json:"effect"`
+	}{f, effect})
 }

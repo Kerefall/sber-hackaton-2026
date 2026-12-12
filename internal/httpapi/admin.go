@@ -1,7 +1,10 @@
 package httpapi
 
 import (
+	"fmt"
+	"io"
 	"net/http"
+	"strings"
 
 	"github.com/pulse/career-assistant/internal/domain"
 	"github.com/pulse/career-assistant/internal/service"
@@ -181,4 +184,144 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 201, u)
+}
+
+func (s *Server) riskReport(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.RiskReport(r.Context(), r.URL.Query().Get("level"), r.URL.Query().Get("include_hidden") == "true")
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}
+
+func (s *Server) ackRisk(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Note string `json:"note"`
+	}
+	if r.ContentLength != 0 {
+		if err := decode(r, &in); err != nil {
+			writeError(w, err)
+			return
+		}
+	}
+	res, err := s.svc.AckRisk(r.Context(), claimsFrom(r).UserID, r.PathValue("id"), in.Note)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}
+
+func (s *Server) analyticsRatings(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.CatalogRatings(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"items": res,
+		"scale": "-1 / 1 — не нравится / нравится; 2..5 — звёзды (2 — плохо, 3 — нейтрально, 4–5 — хорошо). Учитывается последняя оценка каждого студента."})
+}
+
+// importCSV принимает таблицу как тело запроса (text/csv) или как файл в multipart/form-data (поле file).
+func (s *Server) importCSV(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	r.Body = http.MaxBytesReader(w, r.Body, 5<<20)
+	var data []byte
+	var err error
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		if err = r.ParseMultipartForm(5 << 20); err == nil {
+			f, _, ferr := r.FormFile("file")
+			if ferr != nil {
+				writeError(w, fmt.Errorf("%w: в форме нет файла (поле file)", domain.ErrValidation))
+				return
+			}
+			defer f.Close()
+			data, err = io.ReadAll(f)
+		}
+		if k := r.FormValue("kind"); k != "" && q.Get("kind") == "" {
+			q.Set("kind", k)
+		}
+	} else {
+		data, err = io.ReadAll(r.Body)
+	}
+	if err != nil {
+		writeError(w, fmt.Errorf("%w: не удалось прочитать файл (не больше 5 МБ): %v", domain.ErrValidation, err))
+		return
+	}
+	rep, err := s.svc.ImportCSV(r.Context(), q.Get("kind"), data, q.Get("dry_run") == "true", q.Get("skip_invalid") == "true")
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, rep)
+}
+
+func (s *Server) csvTemplate(w http.ResponseWriter, r *http.Request) {
+	kind := r.URL.Query().Get("kind")
+	t, err := service.CSVTemplate(kind)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+kind+`.csv"`)
+	_, _ = w.Write([]byte(t))
+}
+
+// ---------- A/B-проверка промптов ----------
+
+func (s *Server) listExperiments(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.ListExperiments(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"experiments": res})
+}
+
+func (s *Server) createExperiment(w http.ResponseWriter, r *http.Request) {
+	var in service.ExperimentInput
+	if err := decode(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	res, err := s.svc.CreateExperiment(r.Context(), claimsFrom(r).UserID, in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 201, res)
+}
+
+func (s *Server) startExperiment(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.StartExperiment(r.Context(), r.PathValue("id"))
+	respondOne(w, res, err)
+}
+
+func (s *Server) stopExperiment(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Winner string `json:"winner"`
+	}
+	if r.ContentLength != 0 {
+		if err := decode(r, &in); err != nil {
+			writeError(w, err)
+			return
+		}
+	}
+	res, err := s.svc.StopExperiment(r.Context(), r.PathValue("id"), in.Winner)
+	respondOne(w, res, err)
+}
+
+func (s *Server) experimentResults(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.ExperimentResults(r.Context(), r.PathValue("id"))
+	respondOne(w, res, err)
+}
+
+func respondOne(w http.ResponseWriter, v any, err error) {
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, v)
 }

@@ -27,7 +27,7 @@ func (s *Store) Overview(ctx context.Context) (*Overview, error) {
 		(SELECT count(*) FROM trajectory_steps s JOIN trajectories t ON t.id=s.trajectory_id WHERE t.status='active' AND s.status='done'),
 		(SELECT count(*) FROM safety_flags WHERE NOT resolved),
 		(SELECT coalesce(avg(completeness),0) FROM student_profiles p JOIN users u ON u.id=p.user_id WHERE u.role='student'),
-		(SELECT coalesce(avg(rating),0) FROM feedback WHERE target_type='trajectory'),
+		(SELECT coalesce(avg(rating),0) FROM feedback WHERE target_type='trajectory' AND scale='stars'),
 		(SELECT coalesce(sum(input_tokens),0) FROM llm_usage),
 		(SELECT coalesce(sum(output_tokens),0) FROM llm_usage),
 		(SELECT count(*) FROM llm_usage WHERE NOT ok)`).Scan(
