@@ -22,7 +22,8 @@ type Config struct {
 	NotifyInterval    time.Duration // период фоновых напоминаний и дайджеста; 0 — выключено
 	RateLimitBackend  string        // postgres — общие лимиты для всех экземпляров; memory — в памяти процесса
 	Telegram          TelegramConfig
-	Production        bool // APP_ENV=production: строгие проверки секретов, без демо-паролей
+	PublicURL         string // внешний адрес сервиса для ссылок (подписка на календарь)
+	Production        bool   // APP_ENV=production: строгие проверки секретов, без демо-паролей
 	SupportContacts   string
 
 	LLM        LLMConfig
@@ -82,6 +83,7 @@ func Load() Config {
 		MetricsToken:      os.Getenv("METRICS_TOKEN"),
 		NotifyInterval:    envDuration("NOTIFY_INTERVAL", 15*time.Minute),
 		RateLimitBackend:  strings.ToLower(env("RATE_LIMIT_BACKEND", "postgres")),
+		PublicURL:         strings.TrimRight(os.Getenv("PUBLIC_URL"), "/"),
 		Telegram: TelegramConfig{
 			BotToken:      os.Getenv("TELEGRAM_BOT_TOKEN"),
 			APIURL:        env("TELEGRAM_API_URL", "https://api.telegram.org"),

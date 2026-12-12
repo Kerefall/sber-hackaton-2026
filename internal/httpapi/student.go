@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pulse/career-assistant/internal/domain"
@@ -329,4 +330,90 @@ func (s *Server) telegramWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	s.svc.HandleTelegramUpdate(r.Context(), up)
 	w.WriteHeader(200)
+}
+
+// ---------- календарь ----------
+
+func writeICS(w http.ResponseWriter, data []byte, filename string) {
+	w.Header().Set("Content-Type", "text/calendar; charset=utf-8")
+	if filename != "" {
+		w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	}
+	w.Header().Set("Cache-Control", "private, max-age=300")
+	_, _ = w.Write(data)
+}
+
+func (s *Server) eventICS(w http.ResponseWriter, r *http.Request) {
+	data, name, err := s.svc.EventICS(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeICS(w, data, name)
+}
+
+func (s *Server) myCalendarICS(w http.ResponseWriter, r *http.Request) {
+	data, err := s.svc.MyCalendarICS(r.Context(), claimsFrom(r).UserID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeICS(w, data, "pulse-events.ics")
+}
+
+// publicBaseURL — адрес сервиса для ссылок наружу: PUBLIC_URL или адрес текущего запроса.
+func (s *Server) publicBaseURL(r *http.Request) string {
+	if s.cfg.PublicURL != "" {
+		return s.cfg.PublicURL
+	}
+	scheme := "http"
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host
+}
+
+func (s *Server) calendarFeedStatus(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.CalendarFeedStatus(r.Context(), claimsFrom(r).UserID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}
+
+func (s *Server) createCalendarFeed(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.CreateCalendarFeed(r.Context(), claimsFrom(r).UserID, s.publicBaseURL(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 201, res)
+}
+
+func (s *Server) deleteCalendarFeed(w http.ResponseWriter, r *http.Request) {
+	if err := s.svc.DeleteCalendarFeed(r.Context(), claimsFrom(r).UserID); err != nil {
+		writeError(w, err)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+// calendarFeed отдаёт календарь по секретной ссылке — без входа, его читает приложение календаря.
+func (s *Server) calendarFeed(w http.ResponseWriter, r *http.Request) {
+	token, ok := strings.CutSuffix(r.PathValue("file"), ".ics")
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	data, err := s.svc.CalendarByToken(r.Context(), token)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		writeError(w, err)
+		return
+	}
+	writeICS(w, data, "")
 }

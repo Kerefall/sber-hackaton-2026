@@ -806,3 +806,30 @@ func TestIntegrationSessionLease(t *testing.T) {
 		t.Fatalf("аренду получили %d претендентов", won)
 	}
 }
+
+// Календарь: записи студента с событиями и ссылка-подписка.
+func TestIntegrationCalendar(t *testing.T) {
+	s, ctx := needDB(t)
+	u := newUser(t, s, ctx)
+	ev := newEvent(t, s, ctx, 5, 48*time.Hour)
+	if _, err := s.RegisterForEvent(ctx, ev, u, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	items, err := s.ListUserCalendar(ctx, u)
+	if err != nil || len(items) != 1 || items[0].Event.ID != ev || items[0].Status != "registered" || items[0].Event.Title == "" {
+		t.Fatalf("календарь: %+v %v", items, err)
+	}
+	if err := s.SetCalendarFeed(ctx, u, "hash1"); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := s.CalendarFeedUser(ctx, "hash1"); err != nil || id != u {
+		t.Fatalf("по ссылке: %s %v", id, err)
+	}
+	_ = s.SetCalendarFeed(ctx, u, "hash2")
+	if _, err := s.CalendarFeedUser(ctx, "hash1"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatal("старая ссылка должна перестать работать")
+	}
+	if ok, _ := s.DeleteCalendarFeed(ctx, u); !ok {
+		t.Fatal("отключение")
+	}
+}

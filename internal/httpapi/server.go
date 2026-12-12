@@ -89,6 +89,12 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/events/{id}/registration", auth(s.registerForEvent))
 	mux.Handle("DELETE /api/v1/events/{id}/registration", auth(s.cancelEventRegistration))
 	mux.Handle("GET /api/v1/me/events", auth(s.myEvents))
+	mux.Handle("GET /api/v1/events/{id}/calendar.ics", auth(s.eventICS))
+	mux.Handle("GET /api/v1/me/calendar.ics", auth(s.myCalendarICS))
+	mux.Handle("GET /api/v1/me/calendar/feed", auth(s.calendarFeedStatus))
+	mux.Handle("POST /api/v1/me/calendar/feed", auth(s.createCalendarFeed))
+	mux.Handle("DELETE /api/v1/me/calendar/feed", auth(s.deleteCalendarFeed))
+	mux.HandleFunc("GET /api/v1/calendar/{file}", s.calendarFeed)
 
 	// --- уведомления и дайджест ---
 	mux.Handle("GET /api/v1/notifications", auth(s.notifications))
@@ -314,7 +320,7 @@ func (s *Server) requestLog(next http.Handler) http.Handler {
 			metrics.HTTPRequests.Inc(route, strconv.Itoa(sw.status))
 			metrics.HTTPDuration.Since(start, route)
 		}
-		s.log.Info("http", "method", r.Method, "path", r.URL.Path, "status", sw.status, "dur_ms", time.Since(start).Milliseconds(), "req_id", id)
+		s.log.Info("http", "method", r.Method, "path", logPath(r.URL.Path), "status", sw.status, "dur_ms", time.Since(start).Milliseconds(), "req_id", id)
 	})
 }
 
@@ -371,4 +377,12 @@ func decode(r *http.Request, v any) error {
 		return fmt.Errorf("%w: некорректный JSON: %w", domain.ErrValidation, err)
 	}
 	return nil
+}
+
+// logPath скрывает секреты, которые передаются в самом адресе (ссылка-подписка на календарь).
+func logPath(p string) string {
+	if strings.HasPrefix(p, "/api/v1/calendar/") {
+		return "/api/v1/calendar/<скрыто>"
+	}
+	return p
 }
