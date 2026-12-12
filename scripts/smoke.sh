@@ -19,7 +19,8 @@ for _ in $(seq 1 60); do curl -sf "$ROOT/readyz" >/dev/null && break; sleep 1; d
 fail() { echo "SMOKE FAIL: $*"; tail -50 "$LOG"; exit 1; }
 # json EXPR — вычислить JS-выражение над JSON со stdin (переменная d)
 json() { node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{const d=JSON.parse(s);const v=eval(process.argv[1]);if(v===undefined)process.exit(1);console.log(v)})' "$1"; }
-post() { curl -sf -X POST "$B$1" -H "$H" -H 'Content-Type: application/json' -d "$2"; }
+# тело — через stdin: в Git Bash на Windows curl портит кириллицу в аргументах командной строки
+post() { printf '%s' "$2" | curl -sf -X POST "$B$1" -H "$H" -H 'Content-Type: application/json' --data-binary @-; }
 get() { curl -sf "$B$1" -H "$H"; }
 
 curl -sf "$ROOT/readyz" >/dev/null || fail readyz
@@ -61,6 +62,14 @@ post /feedback "{\"target_type\":\"course\",\"target_id\":\"$COURSE\",\"vote\":\
 get /me/telegram | json 'String(d.available)' >/dev/null || fail telegram-status
 get /me/calendar.ics | grep -q "BEGIN:VCALENDAR" || fail calendar
 get /me/export | json 'd.data.account.length' >/dev/null || fail export
+# итоги, объяснения, устаревшие шаги, собеседование в чате
+post /outcomes '{"kind":"internship","company":"Смоук","title":"Стажёр"}' | json 'd.outcome.id' >/dev/null || fail outcome
+ROLE=$(get "/trajectories/$TRAJ" | json 'd.role_id') || fail traj-role
+get "/explain/role/$ROLE" | json 'd.reasons.length>0 ? d.fit : undefined' >/dev/null || fail explain
+get "/trajectories/$TRAJ/stale" | json 'Array.isArray(d.stale) ? 1 : undefined' >/dev/null || fail stale
+SID2=$(post /sessions '{"mode":"explore"}' | json 'd.session.id') || fail session2
+post "/sessions/$SID2/messages" '{"text":"Давай порепетируем собеседование"}' | json 'd.interview.question.n' | grep -q '^1$' || fail chat-interview
+post "/sessions/$SID2/messages" '{"text":"стоп"}' | json 'd.interview ? undefined : 1' >/dev/null || fail chat-interview-stop
 
 # кабинет администратора: сигналы риска, CSV-импорт (проверка без записи), эксперименты
 AT=$(curl -sf -X POST "$B/auth/login" -H 'Content-Type: application/json' \
@@ -73,6 +82,11 @@ printf 'id;name;category;aliases\r\nsmoke_skill;Smoke skill;hard;smoke\r\n' \
   | json 'd.valid===1 ? 1 : undefined' >/dev/null || fail csv-import
 get /admin/experiments | json 'JSON.stringify(d).length' >/dev/null || fail experiments
 get /admin/analytics/ratings | json 'JSON.stringify(d).length' >/dev/null || fail ratings
+get /admin/analytics/outcomes | json 'JSON.stringify(d).length' >/dev/null || fail analytics-outcomes
+get "/admin/analytics/cohorts?weeks=4" | json 'd.cohorts.length>0 ? 1 : undefined' >/dev/null || fail cohorts
+get /admin/catalog/freshness | json 'd.actions.length' >/dev/null || fail freshness
+SQ=$(post /admin/skill-questions '{"skill":"sql","tier":2,"topic":"Смоук","text":"Какой оператор отбирает строки по условию в запросе?","options":["WHERE","ORDER BY","GROUP BY","LIMIT"],"answer":0,"explain":"WHERE фильтрует строки до группировки и сортировки."}' | json 'd.check.errors.length===0 ? d.id : undefined') || fail skill-question
+post "/admin/skill-questions/$SQ/review" '{"decision":"reject","note":"смоук"}' | json 'd.status' | grep -q rejected || fail skill-question-review
 
 curl -sf "$ROOT/metrics" | grep -q '^pulse_http_requests_total' || fail metrics
 if grep -q '"level":"ERROR"' "$LOG"; then fail "errors in server log"; fi

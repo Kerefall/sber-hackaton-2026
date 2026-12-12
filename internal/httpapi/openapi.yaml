@@ -703,7 +703,7 @@ paths:
       tags: [dialog]
       description: |
         Server-Sent Events. События: `ping`, `user_message`, `delta` ({text}), `reset` (LLM недоступна — дальше ответ правилами),
-        `catalog_hits` (найдено в каталоге по смыслу реплики), `quiz_question` / `quiz_result` (мини-тест), `role_comparison` (сравнение ролей), `vacancy_analysis` (разбор вставленной вакансии), `resume_import` (резюме перенесено в профиль), `skill_check_offer` (предложение подтвердить навык), `assistant_message`, `profile_update` ({changes, completeness, missing}), `state` ({state, suggestions}),
+        `catalog_hits` (найдено в каталоге по смыслу реплики), `quiz_question` / `quiz_result` (мини-тест), `role_comparison` (сравнение ролей), `vacancy_analysis` (разбор вставленной вакансии), `resume_import` (резюме перенесено в профиль), `skill_check_offer` (предложение подтвердить навык), `outcome_offer` (студент рассказал о стажировке, оффере, работе), `interview_question` / `interview_result` (собеседование в чате), `assistant_message`, `profile_update` ({changes, completeness, missing}), `state` ({state, suggestions}),
         `done` (TurnResult) или `error`.
       requestBody: { content: { application/json: { schema: { type: object, properties: { text: { type: string } } } } } }
       responses: { '200': { description: text/event-stream } }
