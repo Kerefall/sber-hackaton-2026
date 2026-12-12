@@ -266,6 +266,7 @@ type NotifyStats struct {
 	NewVacancies int `json:"new_vacancies"`
 	StaleSteps   int `json:"stale_steps"`
 	Applications int `json:"applications"`
+	StaffTasks   int `json:"staff_tasks"`
 }
 
 // RunNotifier периодически создаёт напоминания. Безопасен при нескольких экземплярах сервиса:
@@ -282,8 +283,8 @@ func (s *Service) RunNotifier(ctx context.Context, every time.Duration) {
 				return
 			}
 			s.log.Warn("notifier tick failed", "err", err)
-		} else if st.Reminders+st.Behind+st.Digests+st.NewVacancies+st.StaleSteps+st.Applications > 0 {
-			s.log.Info("notifications created", "reminders", st.Reminders, "behind", st.Behind, "digests", st.Digests, "vacancies", st.NewVacancies, "stale", st.StaleSteps, "applications", st.Applications)
+		} else if st.Reminders+st.Behind+st.Digests+st.NewVacancies+st.StaleSteps+st.Applications+st.StaffTasks > 0 {
+			s.log.Info("notifications created", "reminders", st.Reminders, "behind", st.Behind, "digests", st.Digests, "vacancies", st.NewVacancies, "stale", st.StaleSteps, "applications", st.Applications, "staff_tasks", st.StaffTasks)
 		}
 		select {
 		case <-ctx.Done():
@@ -402,6 +403,25 @@ func (s *Service) NotifyTick(ctx context.Context, now time.Time, forceDigest boo
 			Body: fmt.Sprintf("Прошло %d %s. Напишите рекрутеру: коротко напомните о себе и спросите, на каком этапе отбор. "+
 				"Если ответили — обновите статус в трекере.", days, plural(days, "день", "дня", "дней")),
 		}, &st.Applications); err != nil {
+			return nil, err
+		}
+	}
+	// 1c. Задачи кураторов: в день срока (и позже, если пропущено) — напоминание исполнителю, один раз на срок
+	tasks, err := s.store.StaffTasksDue(ctx, mskToday(now))
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range tasks {
+		body := t.Body
+		if r := []rune(body); len(r) > 300 {
+			body = string(r[:300]) + "…"
+		}
+		if err := add(domain.Notification{
+			UserID: t.AssigneeID, Kind: "staff_task_due", RefKind: "staff_note", RefID: t.ID,
+			DedupKey: "task_due:" + t.ID + ":" + t.DueOn.Format("2006-01-02"),
+			Title:    "Задача по студенту: " + t.StudentName,
+			Body:     "Срок — " + t.DueOn.Format("02.01.2006") + ". " + body,
+		}, &st.StaffTasks); err != nil {
 			return nil, err
 		}
 	}

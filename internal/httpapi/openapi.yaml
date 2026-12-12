@@ -981,6 +981,58 @@ paths:
       tags: [admin]
       description: 'Воронка откликов: сколько отправлено, дошло до собеседования и оффера (по истории статусов), принято, отказов, через вакансии платформы, медиана дней до ответа, доли interview_rate и offer_rate, топ-20 компаний.'
       responses: { '200': { description: 'Аналитика откликов' }, '403': { description: Только администратор или куратор } }
+  /api/v1/admin/students/{id}/notes:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+    get:
+      tags: [admin]
+      description: 'Заметки и задачи кураторов по студенту (студент их не видит): закреплённые сверху, затем открытые задачи. У задач — overdue и due_today, у каждой записи — can_edit для текущего сотрудника.'
+      responses: { '200': { description: 'notes, open_tasks, overdue' }, '400': { description: Это не студент }, '404': { description: Не найден } }
+    post:
+      tags: [admin]
+      description: 'Добавить заметку (kind=note) или задачу (kind=task). Исполнитель задачи — куратор или администратор, по умолчанию автор; в день срока исполнитель получает уведомление staff_task_due. До 500 записей на студента.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                kind: { type: string, enum: [note, task], default: note }
+                body: { type: string, minLength: 1, maxLength: 4000 }
+                pinned: { type: boolean }
+                assignee_id: { type: string, format: uuid }
+                due_on: { type: string, format: date }
+      responses: { '201': { description: Создано }, '400': { description: Ошибка в данных }, '404': { description: Студент не найден } }
+  /api/v1/admin/notes/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+    patch:
+      tags: [admin]
+      description: 'Изменить запись. Текст, закрепление, исполнителя и срок меняет автор или администратор; done=true/false — ещё и исполнитель задачи. Пустой due_on снимает срок.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                body: { type: string }
+                pinned: { type: boolean }
+                assignee_id: { type: string }
+                due_on: { type: string }
+                done: { type: boolean }
+      responses: { '200': { description: Обновлено }, '403': { description: Нет прав на эту запись }, '404': { description: Не найдено } }
+    delete:
+      tags: [admin]
+      description: Удалить может автор или администратор.
+      responses: { '204': { description: Удалено }, '403': { description: Нет прав }, '404': { description: Не найдено } }
+  /api/v1/admin/tasks:
+    get:
+      tags: [admin]
+      description: 'Задачи кураторов по всем студентам: сначала открытые по сроку.'
+      parameters:
+        - { name: scope, in: query, schema: { type: string, enum: [mine, all], default: mine } }
+        - { name: status, in: query, schema: { type: string, enum: [open, done, all], default: open } }
+      responses: { '200': { description: 'notes, open_tasks, overdue' }, '400': { description: Неверный scope или status } }
   /api/v1/explain/{kind}/{id}:
     parameters:
       - { name: kind, in: path, required: true, schema: { type: string, enum: [role, course, event, vacancy, step] } }

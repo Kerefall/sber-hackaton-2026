@@ -1355,3 +1355,50 @@ func hasApplication(xs []Application, id string) bool {
 	}
 	return false
 }
+
+func TestIntegrationStaffNotes(t *testing.T) {
+	s, ctx := needDB(t)
+	student, curator := newUser(t, s, ctx), newUser(t, s, ctx)
+	note := &StaffNote{StudentID: student, AuthorID: curator, Kind: "note", Body: "Хочет в аналитику, боится собеседований", Pinned: true}
+	if err := s.AddStaffNote(ctx, note); err != nil {
+		t.Fatal(err)
+	}
+	if note.ID == "" || note.StudentName == "" || note.AuthorName == "" {
+		t.Fatalf("заметка без имён: %+v", note)
+	}
+	if err := s.AddStaffNote(ctx, &StaffNote{StudentID: student, Kind: "note", Body: "x", DueOn: &time.Time{}}); err == nil {
+		t.Fatal("срок у заметки (не задачи) не должен сохраниться")
+	}
+	due := time.Now().AddDate(0, 0, -1)
+	task := &StaffNote{StudentID: student, AuthorID: curator, Kind: "task", Body: "Позвонить после хакатона", AssigneeID: curator, DueOn: &due}
+	if err := s.AddStaffNote(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.StaffNotes(ctx, student)
+	if err != nil || len(list) != 2 || list[0].ID != note.ID {
+		t.Fatalf("закреплённая заметка первой: %+v %v", list, err)
+	}
+	dueList, err := s.StaffTasksDue(ctx, time.Now())
+	if err != nil || len(dueList) == 0 {
+		t.Fatalf("задачи со сроком: %v %v", dueList, err)
+	}
+	mine, err := s.StaffTasks(ctx, curator, "open", 10)
+	if err != nil || len(mine) != 1 || mine[0].AssigneeName == "" {
+		t.Fatalf("мои задачи: %+v %v", mine, err)
+	}
+	now := time.Now()
+	got, err := s.UpdateStaffNote(ctx, task.ID, func(n *StaffNote) error { n.DoneAt, n.DoneBy = &now, curator; return nil })
+	if err != nil || got.DoneAt == nil || got.DoneBy != curator {
+		t.Fatalf("выполнение: %+v %v", got, err)
+	}
+	if open, _ := s.StaffTasks(ctx, curator, "open", 10); len(open) != 0 {
+		t.Fatalf("выполненная задача не в открытых: %+v", open)
+	}
+	// удаление студента уносит его заметки
+	if _, err := s.pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, student); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetStaffNote(ctx, note.ID); err != domain.ErrNotFound {
+		t.Fatalf("заметки удалённого студента: %v", err)
+	}
+}

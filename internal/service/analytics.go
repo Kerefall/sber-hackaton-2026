@@ -108,6 +108,8 @@ type StudentCard struct {
 	Sessions     []domain.ChatSession   `json:"sessions"`
 	Risk         *StudentRisk           `json:"risk,omitempty"` // сигналы риска (если есть)
 	Outcomes     []storage.Outcome      `json:"outcomes"`       // стажировки, офферы, работа
+	PinnedNotes  []storage.StaffNote    `json:"pinned_notes"`   // закреплённые заметки кураторов
+	OpenTasks    int                    `json:"open_tasks"`     // открытые задачи кураторов по студенту
 }
 
 func (s *Service) StudentCard(ctx context.Context, userID string) (*StudentCard, error) {
@@ -139,6 +141,21 @@ func (s *Service) StudentCard(ctx context.Context, userID string) (*StudentCard,
 	}
 	if card.Outcomes, err = s.store.ListOutcomes(ctx, userID); err != nil {
 		return nil, err
+	}
+	card.PinnedNotes = []storage.StaffNote{}
+	if u.Role == domain.RoleStudent {
+		notes, err := s.store.StaffNotes(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range notes {
+			if n.Pinned {
+				card.PinnedNotes = append(card.PinnedNotes, n)
+			}
+			if n.Kind == "task" && n.DoneAt == nil {
+				card.OpenTasks++
+			}
+		}
 	}
 	return card, nil
 }
