@@ -48,7 +48,7 @@ var (
 	reExperience = regexp.MustCompile(`(?i)опыт[а-я ]{0,30}?(?:от|не менее|более|больше)?\s*(\d{1,2})(?:[-–]\d{1,2})?\+?\s*(?:год|лет)`)
 	reExpEn      = regexp.MustCompile(`(?i)(\d{1,2})\+?\s*years?`)
 	reSalary     = regexp.MustCompile(`(?i)(?:(от|до)\s*)?(\d{2,3}(?:[\s\x{00a0}]?\d{3})?)\s*(?:000\s*)?(?:₽|руб|р\.|rub|тыс)`)
-	reRange      = regexp.MustCompile(`(?i)(\d{2,3})[\s\x{00a0}]?(\d{3})\s*(?:[-–—]|до)\s*(\d{2,3})[\s\x{00a0}]?(\d{3})`)
+	reRange      = regexp.MustCompile(`(?i)(?:^|\D)(\d{2,3})[\s\x{00a0}]?(\d{3})\s*(?:[-–—]|до)\s*(\d{2,3})[\s\x{00a0}]?(\d{3})(?:\D|$)`)
 	reLatinTerm  = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9+#.\-]{1,24}\b`)
 	reBullet     = regexp.MustCompile(`^[\s•·\-–—*●▪◦>]+`)
 )
@@ -316,8 +316,12 @@ func parseSalary(text string) (from, to int) {
 		n, _ := strconv.Atoi(a + b)
 		return n
 	}
+	plausible := func(n int) bool { return n >= 10000 && n <= 2000000 }
 	if m := reRange.FindStringSubmatch(text); m != nil {
-		return num(m[1], m[2]), num(m[3], m[4])
+		// вилка «от–до» принимается, только если оба конца похожи на зарплату и идут по порядку
+		if a, b := num(m[1], m[2]), num(m[3], m[4]); plausible(a) && plausible(b) && a <= b {
+			return a, b
+		}
 	}
 	for _, m := range reSalary.FindAllStringSubmatch(text, 4) {
 		digits := strings.Map(func(r rune) rune {
@@ -330,7 +334,7 @@ func parseSalary(text string) (from, to int) {
 		if n < 1000 { // «80 тыс»
 			n *= 1000
 		}
-		if n < 10000 || n > 2000000 {
+		if !plausible(n) {
 			continue
 		}
 		if strings.EqualFold(m[1], "до") {
@@ -340,6 +344,9 @@ func parseSalary(text string) (from, to int) {
 		} else if to == 0 && n > from {
 			to = n
 		}
+	}
+	if from > 0 && to > 0 && from > to { // «до 50 000 … от 80 000» — вилки нет, оставляем нижнюю границу
+		to = 0
 	}
 	return from, to
 }
