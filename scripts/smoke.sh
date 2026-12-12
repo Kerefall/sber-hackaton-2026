@@ -50,6 +50,11 @@ get /notifications | json 'd.unread' >/dev/null || fail notifications
 post /portfolio '{"kind":"project","title":"Смоук-проект","url":"https://example.com"}' | json 'd.id' >/dev/null || fail portfolio
 get /resume | json 'd.headline' >/dev/null || fail resume
 
+ATT=$(post /skill-checks/sql/start '' | json 'd.questions.length===6 ? d.attempt_id : undefined') || fail skill-check-start
+post "/skill-checks/attempts/$ATT/submit" '{"answers":{}}' | json 'd.total' >/dev/null || fail skill-check-submit
+get /skill-checks | json 'd.skills.length' >/dev/null || fail skill-checks
+get /me/telegram | json 'String(d.available)' >/dev/null || fail telegram-status
+
 curl -sf "$ROOT/metrics" | grep -q '^pulse_http_requests_total' || fail metrics
 if grep -q '"level":"ERROR"' "$LOG"; then fail "errors in server log"; fi
 echo "SMOKE OK"

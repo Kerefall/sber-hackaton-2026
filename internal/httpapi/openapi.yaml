@@ -21,6 +21,7 @@ tags:
   - name: events
   - name: notifications
   - name: portfolio
+  - name: skills
   - name: admin
   - name: integrations
 components:
@@ -113,6 +114,7 @@ components:
         comparison: { $ref: '#/components/schemas/RoleComparison' }
         vacancy: { $ref: '#/components/schemas/VacancyAnalysis' }
         resume_import: { $ref: '#/components/schemas/ResumeImport' }
+        skill_checks: { type: array, items: { $ref: '#/components/schemas/SkillCheckInfo' }, description: 'Студент попросил проверить навык — предложение запустить проверку' }
         catalog_hits:
           type: array
           description: 'Элементы каталога, найденные по смыслу реплики (RAG); те же данные приходят SSE-событием catalog_hits'
@@ -429,6 +431,73 @@ components:
         applied: { type: boolean }
         changes: { type: array, items: { type: string } }
         summary: { type: string }
+    SkillCheckInfo:
+      type: object
+      properties:
+        skill: { type: string }
+        name: { type: string }
+        questions: { type: integer }
+        minutes: { type: integer }
+        current_level: { type: number }
+        current_source: { type: string, description: 'self | dialog | resume | course | assessment | verified' }
+        verified: { type: boolean }
+        last_level: { type: number }
+        last_checked_at: { type: string, format: date-time }
+        attempts_left: { type: integer, description: 'Попыток по навыку на сегодня (не больше 3 в сутки)' }
+        open_attempt_id: { type: string }
+        for_roles: { type: array, items: { type: string } }
+        reason: { type: string }
+    SkillCheckQuestion:
+      type: object
+      properties:
+        id: { type: string }
+        tier: { type: integer, enum: [2, 3, 4] }
+        level: { type: string, enum: [базовый, уверенный, продвинутый] }
+        topic: { type: string }
+        text: { type: string }
+        options: { type: array, items: { type: string }, description: 'Варианты в порядке A, B, C, D' }
+    SkillCheckStart:
+      type: object
+      properties:
+        attempt_id: { type: string }
+        skill: { type: string }
+        name: { type: string }
+        expires_at: { type: string, format: date-time }
+        resumed: { type: boolean, description: 'Продолжение уже начатой попытки (те же задачи)' }
+        rules: { type: string }
+        questions: { type: array, items: { $ref: '#/components/schemas/SkillCheckQuestion' } }
+    SkillCheckResult:
+      type: object
+      properties:
+        attempt_id: { type: string }
+        skill: { type: string }
+        name: { type: string }
+        correct: { type: integer }
+        total: { type: integer }
+        level: { type: integer, description: 'Подтверждённый уровень 0..4' }
+        level_label: { type: string }
+        before: { type: number }
+        before_source: { type: string }
+        tiers: { type: array, items: { type: object, properties: { tier: { type: integer }, level: { type: string }, correct: { type: integer }, total: { type: integer }, passed: { type: boolean } } } }
+        questions:
+          type: array
+          items:
+            type: object
+            properties: { id: { type: string }, tier: { type: integer }, topic: { type: string }, text: { type: string }, given: { type: string }, correct: { type: string }, answer: { type: string }, ok: { type: boolean }, explain: { type: string } }
+        weak_topics: { type: array, items: { type: string } }
+        courses: { type: array, items: { type: object, properties: { id: { type: string }, title: { type: string }, level: { type: string }, hours: { type: integer }, url: { type: string } } } }
+        summary: { type: string }
+        changes: { type: array, items: { type: string } }
+    TelegramStatus:
+      type: object
+      properties:
+        available: { type: boolean, description: 'Бот подключён на платформе' }
+        bot: { type: string }
+        linked: { type: boolean }
+        username: { type: string }
+        linked_at: { type: string, format: date-time }
+        kinds: { type: array, items: { type: string }, description: 'Какие уведомления присылать; пусто — все' }
+        all_kinds: { type: array, items: { type: object, properties: { kind: { type: string }, title: { type: string } } } }
 security:
   - bearer: []
 paths:
@@ -615,7 +684,7 @@ paths:
       tags: [dialog]
       description: |
         Server-Sent Events. События: `ping`, `user_message`, `delta` ({text}), `reset` (LLM недоступна — дальше ответ правилами),
-        `catalog_hits` (найдено в каталоге по смыслу реплики), `quiz_question` / `quiz_result` (мини-тест), `role_comparison` (сравнение ролей), `vacancy_analysis` (разбор вставленной вакансии), `resume_import` (резюме перенесено в профиль), `assistant_message`, `profile_update` ({changes, completeness, missing}), `state` ({state, suggestions}),
+        `catalog_hits` (найдено в каталоге по смыслу реплики), `quiz_question` / `quiz_result` (мини-тест), `role_comparison` (сравнение ролей), `vacancy_analysis` (разбор вставленной вакансии), `resume_import` (резюме перенесено в профиль), `skill_check_offer` (предложение подтвердить навык), `assistant_message`, `profile_update` ({changes, completeness, missing}), `state` ({state, suggestions}),
         `done` (TurnResult) или `error`.
       requestBody: { content: { application/json: { schema: { type: object, properties: { text: { type: string } } } } } }
       responses: { '200': { description: text/event-stream } }
@@ -891,6 +960,67 @@ paths:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ResumeImport' } } } }
         '400': { description: Текст слишком короткий или это не резюме }
         '429': { description: Превышен лимит запросов }
+  /api/v1/skill-checks:
+    get:
+      tags: [skills]
+      summary: Навыки, которые можно подтвердить задачами
+      description: Сначала навыки из профиля без подтверждения, которые нужны подходящим студенту ролям.
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { skills: { type: array, items: { $ref: '#/components/schemas/SkillCheckInfo' } } } } } } } }
+  /api/v1/skill-checks/{skill}/start:
+    parameters: [{ name: skill, in: path, required: true, schema: { type: string }, description: 'id навыка или его название/синоним' }]
+    post:
+      tags: [skills]
+      summary: Начать проверку навыка
+      description: |-
+        6 задач: по две базового, уверенного и продвинутого уровня, варианты перемешаны. Ответы в ответе не передаются.
+        Начатая и не истёкшая попытка продолжается (200, те же задачи). На попытку 20 минут, по навыку — 3 попытки в сутки.
+      responses:
+        '201': { description: Новая попытка, content: { application/json: { schema: { $ref: '#/components/schemas/SkillCheckStart' } } } }
+        '200': { description: Продолжение начатой, content: { application/json: { schema: { $ref: '#/components/schemas/SkillCheckStart' } } } }
+        '400': { description: Для навыка нет задач }
+        '429': { description: Попытки на сегодня закончились }
+  /api/v1/skill-checks/attempts/{id}/submit:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    post:
+      tags: [skills]
+      summary: Отправить ответы
+      description: |-
+        Уровень засчитывается, если решены обе задачи уровня и все задачи уровней ниже. Подтверждённый уровень заменяет
+        уровень со слов (source=verified) и не перезаписывается диалогом и резюме. Если не дан ни один ответ, профиль не меняется.
+      requestBody: { content: { application/json: { schema: { type: object, properties: { answers: { type: object, additionalProperties: { type: string }, description: 'id задачи → буква A–D' } } } } } }
+      responses:
+        '200': { description: Итог с разбором каждой задачи, content: { application/json: { schema: { $ref: '#/components/schemas/SkillCheckResult' } } } }
+        '404': { description: Нет попытки }
+        '409': { description: Ответы уже отправлены или время истекло }
+  /api/v1/me/telegram:
+    get:
+      tags: [notifications]
+      summary: Статус Telegram
+      responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/TelegramStatus' } } } } }
+    patch:
+      tags: [notifications]
+      summary: Какие уведомления присылать в Telegram
+      requestBody: { content: { application/json: { schema: { type: object, properties: { kinds: { type: array, items: { type: string, enum: [event_reminder, event_seat, step_overdue, new_vacancy, weekly_digest] }, description: 'Пусто — все' } } } } } }
+      responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/TelegramStatus' } } } }, '409': { description: Telegram не привязан } }
+    delete:
+      tags: [notifications]
+      summary: Отвязать Telegram
+      responses: { '204': { description: Отвязано }, '404': { description: Не был привязан } }
+  /api/v1/me/telegram/link:
+    post:
+      tags: [notifications]
+      summary: Ссылка для привязки Telegram
+      description: Одноразовая ссылка на бота (15 минут). Студент открывает её и нажимает «Start» — чат привязывается к аккаунту.
+      responses:
+        '201': { description: OK, content: { application/json: { schema: { type: object, properties: { deep_link: { type: string }, code: { type: string }, expires_at: { type: string, format: date-time } } } } } }
+        '400': { description: Бот на платформе не подключён }
+  /api/v1/integrations/telegram/webhook:
+    post:
+      tags: [integrations]
+      security: []
+      summary: Обновления Telegram-бота (вебхук)
+      description: Проверяется заголовок X-Telegram-Bot-Api-Secret-Token (TELEGRAM_WEBHOOK_SECRET); без него — 404.
+      responses: { '200': { description: Принято }, '404': { description: Неверный секрет или вебхук не настроен } }
   /api/v1/admin/users:
     post: { tags: [admin], description: Только admin — создание кураторов, responses: { '201': { description: Создано } } }
   /api/v1/integrations/assessments:
