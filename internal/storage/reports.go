@@ -38,7 +38,9 @@ SELECT u.id, u.full_name, u.email, u.created_at, coalesce(p.university, ''), coa
             WHERE t.user_id = u.id AND t.status = 'active'), 0),
   greatest(u.created_at,
     (SELECT max(m.created_at) FROM chat_messages m JOIN chat_sessions cs ON cs.id = m.session_id WHERE cs.user_id = u.id AND m.role = 'user'),
-    (SELECT max(ts.completed_at) FROM trajectory_steps ts JOIN trajectories t ON t.id = ts.trajectory_id WHERE t.user_id = u.id)),
+    (SELECT max(ts.completed_at) FROM trajectory_steps ts JOIN trajectories t ON t.id = ts.trajectory_id WHERE t.user_id = u.id),
+    (SELECT max(r.created_at) FROM event_registrations r WHERE r.user_id = u.id),
+    (SELECT max(a.started_at) FROM skill_check_attempts a WHERE a.user_id = u.id)),
   coalesce((SELECT o.kind FROM outcomes o WHERE o.user_id = u.id
             ORDER BY array_position(ARRAY['job', 'offer', 'internship', 'interview'], o.kind) LIMIT 1), ''),
   (SELECT count(*) FROM applications a WHERE a.user_id = u.id),

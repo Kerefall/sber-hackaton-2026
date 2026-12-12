@@ -123,6 +123,13 @@ func (s *Store) UpdateApplication(ctx context.Context, userID, id string, fn fun
 	return out, nil
 }
 
+// UnclaimApplicationOutcome снимает отметку «итог записан», если записать итог не удалось, —
+// тогда следующее изменение отклика попробует снова.
+func (s *Store) UnclaimApplicationOutcome(ctx context.Context, id, kind string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE applications SET outcome_kinds = array_remove(outcome_kinds, $2) WHERE id = $1`, id, kind)
+	return mapErr(err)
+}
+
 func (s *Store) DeleteApplication(ctx context.Context, userID, id string) error {
 	tag, err := s.pool.Exec(ctx, `DELETE FROM applications WHERE id = $1 AND user_id = $2`, id, userID)
 	if err != nil {
@@ -145,6 +152,8 @@ func (s *Store) ApplicationsWithStepBetween(ctx context.Context, from, to time.T
 func (s *Store) ApplicationsWaiting(ctx context.Context, before time.Time) ([]Application, error) {
 	return s.queryApplications(ctx, `SELECT `+applicationCols+` FROM applications
 		WHERE status = 'applied' AND status_changed_at < $1 AND (next_step_at IS NULL OR next_step_at < now())
+		  AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.ref_kind = 'application' AND n.ref_id = applications.id::text
+		                  AND n.kind = 'application_followup' AND n.created_at >= applications.status_changed_at)
 		ORDER BY status_changed_at LIMIT 5000`, before)
 }
 

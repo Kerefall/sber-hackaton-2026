@@ -114,9 +114,15 @@ func (s *Service) reportOverview(ctx context.Context, sh *xlsx.Sheet) error {
 }
 
 func (s *Service) reportStudents(ctx context.Context, sh *xlsx.Sheet) error {
-	rows, err := s.store.StudentReport(ctx, 50000)
+	const maxRows = 50000
+	rows, err := s.store.StudentReport(ctx, maxRows+1)
 	if err != nil {
 		return err
+	}
+	truncated := len(rows) > maxRows
+	if truncated {
+		rows = rows[:maxRows]
+		defer sh.Append(fmt.Sprintf("… выгружены первые %d студентов (самые новые); остальные — через API /admin/students", maxRows))
 	}
 	for _, r := range rows {
 		var course any

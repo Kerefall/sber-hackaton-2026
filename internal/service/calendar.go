@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/pulse/career-assistant/internal/domain"
@@ -130,8 +131,8 @@ func (b *icsBuilder) event(ev domain.Event, status string, now time.Time) {
 	if location != "" {
 		b.line("LOCATION", icsText(location))
 	}
-	if ev.URL != "" {
-		b.line("URL", ev.URL)
+	if u := ev.URL; u != "" && !strings.ContainsFunc(u, unicode.IsControl) && (strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://")) {
+		b.line("URL", u)
 	}
 	if status == "waitlisted" {
 		b.line("STATUS", "TENTATIVE")

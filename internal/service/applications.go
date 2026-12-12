@@ -368,6 +368,9 @@ func (s *Service) UpdateApplication(ctx context.Context, userID, id string, p Ap
 			}
 			a.NextStepAt = t
 		}
+		if closedStatus(a.Status) {
+			a.NextStepAt = nil
+		}
 		claim = missingOutcomes(a)
 		a.OutcomeKinds = append(a.OutcomeKinds, claim...)
 		return nil
@@ -422,6 +425,8 @@ func missingOutcomes(a *storage.Application) []string {
 // изменение отклика: он попадает в журнал, а отклик остаётся в новом статусе.
 func (s *Service) applicationResult(ctx context.Context, a *storage.Application, vac *domain.Vacancy, changedFrom string, claim []string) *ApplicationResult {
 	res := &ApplicationResult{OutcomesAdded: []string{}}
+	// Отклик уже сохранён: итог дописываем, даже если клиент закрыл вкладку.
+	ctx = context.WithoutCancel(ctx)
 	for _, kind := range claim {
 		in := OutcomeInput{Kind: kind, Company: a.Company, Title: a.Title, RoleID: a.RoleID, VacancyID: a.VacancyID,
 			Note: "Из трекера откликов"}
@@ -430,6 +435,9 @@ func (s *Service) applicationResult(ctx context.Context, a *storage.Application,
 		}
 		if _, err := s.recordOutcome(ctx, a.UserID, in); err != nil {
 			s.log.Warn("outcome from application", "application", a.ID, "kind", kind, "err", err)
+			if uerr := s.store.UnclaimApplicationOutcome(ctx, a.ID, kind); uerr != nil {
+				s.log.Error("unclaim application outcome", "application", a.ID, "kind", kind, "err", uerr)
+			}
 			continue
 		}
 		res.OutcomesAdded = append(res.OutcomesAdded, kind)

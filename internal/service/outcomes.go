@@ -42,6 +42,9 @@ type OutcomeResult struct {
 	Message   string           `json:"message"`
 }
 
+// MSKDate — дата по Москве в виде ГГГГ-ММ-ДД (для имён файлов выгрузок).
+func MSKDate(now time.Time) string { return mskToday(now).Format("2006-01-02") }
+
 func mskToday(now time.Time) time.Time {
 	if loc, err := time.LoadLocation("Europe/Moscow"); err == nil {
 		now = now.In(loc)

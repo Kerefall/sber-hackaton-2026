@@ -1331,6 +1331,31 @@ func TestIntegrationApplications(t *testing.T) {
 	if err != nil || !hasApplication(waiting, old.ID) || hasApplication(waiting, a.ID) {
 		t.Fatalf("ожидающие ответа: %v %v", waiting, err)
 	}
+	// уже напомненный отклик не занимает окно выборки
+	if _, err := s.AddNotification(ctx, &domain.Notification{UserID: u2, Kind: "application_followup", RefKind: "application",
+		RefID: old.ID, Title: "x", DedupKey: "app_follow:it:" + old.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if waiting, _ := s.ApplicationsWaiting(ctx, time.Now().Add(-10*24*time.Hour)); hasApplication(waiting, old.ID) {
+		t.Fatal("отклик с напоминанием снова в выборке")
+	}
+	// снятие отметки об итоге
+	if _, err := s.UpdateApplication(ctx, u2, old.ID, func(x *Application) error { x.OutcomeKinds = []string{"interview", "offer"}; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UnclaimApplicationOutcome(ctx, old.ID, "offer"); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := s.ListApplications(ctx, u2); len(list) == 0 || func() bool {
+		for _, x := range list {
+			if x.ID == old.ID {
+				return len(x.OutcomeKinds) != 1 || x.OutcomeKinds[0] != "interview"
+			}
+		}
+		return true
+	}() {
+		t.Fatal("отметка об итоге не снята")
+	}
 
 	st, companies, err := s.ApplicationStats(ctx)
 	if err != nil || st.Applications < 2 || st.Interview < 1 || st.ViaPlatform < 1 || len(companies) == 0 {

@@ -101,32 +101,34 @@ func (s *Service) segmentMembers(ctx context.Context, in BroadcastSegmentInput) 
 	if err := s.validateSegment(ctx, in); err != nil {
 		return nil, err
 	}
-	members, err := s.store.SegmentStudents(ctx, in.Segment, maxBroadcastRecipients+1)
-	if err != nil {
-		return nil, err
-	}
-	if len(in.RiskLevels) > 0 {
+	seg := in.Segment
+	if len(seg.RiskLevels) > 0 {
+		// риск считает сервис, поэтому сначала берём студентов нужного уровня и сужаем ими SQL-выборку:
+		// фильтр после LIMIT отрезал бы студентов в конце алфавита
 		rep, err := s.RiskReport(ctx, "", true)
 		if err != nil {
 			return nil, err
 		}
 		want := map[string]bool{}
-		for _, l := range in.RiskLevels {
+		for _, l := range seg.RiskLevels {
 			want[l] = true
 		}
-		level := map[string]string{}
-		for _, r := range rep.Students {
-			level[r.UserID] = r.Level
+		listed := map[string]bool{}
+		for _, id := range seg.StudentIDs {
+			listed[id] = true
 		}
-		kept := members[:0]
-		for _, m := range members {
-			if want[level[m.ID]] {
-				kept = append(kept, m)
+		ids := []string{}
+		for _, r := range rep.Students {
+			if want[r.Level] && (len(seg.StudentIDs) == 0 || listed[r.UserID]) {
+				ids = append(ids, r.UserID)
 			}
 		}
-		members = kept
+		if len(ids) == 0 {
+			return []storage.SegmentMember{}, nil
+		}
+		seg.StudentIDs = ids
 	}
-	return members, nil
+	return s.store.SegmentStudents(ctx, seg, maxBroadcastRecipients+1)
 }
 
 func (s *Service) PreviewBroadcast(ctx context.Context, in BroadcastSegmentInput) (*BroadcastPreview, error) {
@@ -155,6 +157,21 @@ func (s *Service) SendBroadcast(ctx context.Context, a Actor, in BroadcastInput)
 	if !s.allowWrite(ctx, a.ID) {
 		return nil, domain.ErrRateLimited
 	}
+	var b *storage.Broadcast
+	// проверка лимита и отправка — под блокировкой автора, чтобы двойной клик не обошёл лимит
+	err := s.store.WithAdvisoryLock(ctx, "broadcast:"+a.ID, func() error {
+		var err error
+		b, err = s.sendBroadcastLocked(ctx, a, in, title, body)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.log.Info("broadcast sent", "id", b.ID, "author", a.ID, "recipients", b.Recipients)
+	return b, nil
+}
+
+func (s *Service) sendBroadcastLocked(ctx context.Context, a Actor, in BroadcastInput, title, body string) (*storage.Broadcast, error) {
 	if n, err := s.store.BroadcastsSince(ctx, a.ID, time.Now().Add(-24*time.Hour)); err != nil {
 		return nil, err
 	} else if n >= maxBroadcastsPerDay {
@@ -182,7 +199,6 @@ func (s *Service) SendBroadcast(ctx context.Context, a Actor, in BroadcastInput)
 	if err := s.store.SendBroadcast(ctx, b, ids); err != nil {
 		return nil, err
 	}
-	s.log.Info("broadcast sent", "id", b.ID, "author", a.ID, "recipients", b.Recipients)
 	return b, nil
 }
 

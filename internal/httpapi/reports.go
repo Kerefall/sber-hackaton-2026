@@ -30,7 +30,7 @@ func (s *Server) exportReport(w http.ResponseWriter, r *http.Request) {
 	}
 	// в выгрузке есть персональные данные студентов — фиксируем, кто и что выгрузил
 	s.log.Info("report exported", "user", claimsFrom(r).UserID, "sheets", strings.Join(sheets, ","), "bytes", len(data))
-	name := "pulse-report-" + time.Now().Format("2006-01-02") + ".xlsx"
+	name := "pulse-report-" + service.MSKDate(time.Now()) + ".xlsx"
 	w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	w.Header().Set("Cache-Control", "no-store")
