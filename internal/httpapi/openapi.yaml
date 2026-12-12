@@ -498,6 +498,13 @@ components:
         linked_at: { type: string, format: date-time }
         kinds: { type: array, items: { type: string }, description: 'Какие уведомления присылать; пусто — все' }
         all_kinds: { type: array, items: { type: object, properties: { kind: { type: string }, title: { type: string } } } }
+    CalendarFeed:
+      type: object
+      properties:
+        url: { type: string, description: 'Только в ответе на создание' }
+        enabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+        hint: { type: string }
 security:
   - bearer: []
 paths:
@@ -521,6 +528,15 @@ paths:
       responses: { '200': { description: Token + user }, '401': { description: Неверные данные } }
   /api/v1/me:
     get: { tags: [auth], responses: { '200': { description: Текущий пользователь } } }
+    delete:
+      tags: [auth]
+      summary: Удалить свою учётную запись со всеми данными
+      description: |-
+        Необратимо; нужен пароль (попытки ограничены, как при входе). Места на будущих мероприятиях переходят следующим
+        из листа ожидания, статистика расхода LLM остаётся обезличенной. Токены удалённой учётной записи перестают работать.
+        Администратор удалить себя не может (409).
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [password], properties: { password: { type: string } } } } } }
+      responses: { '204': { description: Удалено }, '400': { description: Неверный пароль }, '409': { description: Администратор }, '429': { description: Слишком много попыток } }
   /api/v1/profile:
     get:
       tags: [profile]
@@ -677,6 +693,7 @@ paths:
       requestBody: { content: { application/json: { schema: { type: object, properties: { text: { type: string, maxLength: 8000 } } } } } }
       responses:
         '200': { description: Ход диалога, content: { application/json: { schema: { $ref: '#/components/schemas/TurnResult' } } } }
+        '409': { description: Предыдущее сообщение этой беседы ещё обрабатывается (на этом или другом экземпляре) }
         '429': { description: Превышен лимит сообщений }
   /api/v1/sessions/{id}/messages/stream:
     parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
@@ -1021,6 +1038,46 @@ paths:
       summary: Обновления Telegram-бота (вебхук)
       description: Проверяется заголовок X-Telegram-Bot-Api-Secret-Token (TELEGRAM_WEBHOOK_SECRET); без него — 404.
       responses: { '200': { description: Принято }, '404': { description: Неверный секрет или вебхук не настроен } }
+  /api/v1/events/{id}/calendar.ics:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    get:
+      tags: [events]
+      summary: Мероприятие файлом .ics («Добавить в календарь»)
+      responses: { '200': { description: iCalendar, content: { text/calendar: { schema: { type: string } } } }, '404': { description: Нет мероприятия } }
+  /api/v1/me/calendar.ics:
+    get:
+      tags: [events]
+      summary: Все мои записи на мероприятия одним календарём
+      description: Записи за последние 30 дней и будущие; лист ожидания помечен как предварительное событие. Напоминание за час.
+      responses: { '200': { description: iCalendar, content: { text/calendar: { schema: { type: string } } } } }
+  /api/v1/me/calendar/feed:
+    get:
+      tags: [events]
+      summary: Включена ли ссылка-подписка на календарь
+      responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/CalendarFeed' } } } } }
+    post:
+      tags: [events]
+      summary: Создать ссылку-подписку (прежняя перестаёт работать)
+      description: Ссылка показывается только в этом ответе; в базе хранится её хеш. Базовый адрес — PUBLIC_URL или адрес запроса.
+      responses: { '201': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/CalendarFeed' } } } } }
+    delete:
+      tags: [events]
+      summary: Отключить ссылку-подписку
+      responses: { '204': { description: Отключена }, '404': { description: Не была включена } }
+  /api/v1/calendar/{file}:
+    parameters: [{ name: file, in: path, required: true, schema: { type: string }, description: '<секретный токен>.ics' }]
+    get:
+      tags: [events]
+      security: []
+      summary: Календарь по секретной ссылке (для приложений календаря)
+      description: Без входа; токен в журнале запросов скрывается. Неверная или отключённая ссылка — 404.
+      responses: { '200': { description: iCalendar, content: { text/calendar: { schema: { type: string } } } }, '404': { description: Ссылка не найдена } }
+  /api/v1/me/export:
+    get:
+      tags: [auth]
+      summary: Выгрузить все свои данные (JSON)
+      description: Профиль, беседы, траектории, записи, уведомления, портфолио, проверки навыков и т. д. одним согласованным снимком. Хеш пароля и другие секреты не выгружаются.
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { exported_at: { type: string, format: date-time }, note: { type: string }, data: { type: object, additionalProperties: { type: array, items: { type: object } } } } } } } } }
   /api/v1/admin/users:
     post: { tags: [admin], description: Только admin — создание кураторов, responses: { '201': { description: Создано } } }
   /api/v1/integrations/assessments:

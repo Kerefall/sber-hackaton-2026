@@ -54,6 +54,8 @@ ATT=$(post /skill-checks/sql/start '' | json 'd.questions.length===6 ? d.attempt
 post "/skill-checks/attempts/$ATT/submit" '{"answers":{}}' | json 'd.total' >/dev/null || fail skill-check-submit
 get /skill-checks | json 'd.skills.length' >/dev/null || fail skill-checks
 get /me/telegram | json 'String(d.available)' >/dev/null || fail telegram-status
+get /me/calendar.ics | grep -q "BEGIN:VCALENDAR" || fail calendar
+get /me/export | json 'd.data.account.length' >/dev/null || fail export
 
 curl -sf "$ROOT/metrics" | grep -q '^pulse_http_requests_total' || fail metrics
 if grep -q '"level":"ERROR"' "$LOG"; then fail "errors in server log"; fi
