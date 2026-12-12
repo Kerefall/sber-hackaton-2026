@@ -53,9 +53,26 @@ get /resume | json 'd.headline' >/dev/null || fail resume
 ATT=$(post /skill-checks/sql/start '' | json 'd.questions.length===6 ? d.attempt_id : undefined') || fail skill-check-start
 post "/skill-checks/attempts/$ATT/submit" '{"answers":{}}' | json 'd.total' >/dev/null || fail skill-check-submit
 get /skill-checks | json 'd.skills.length' >/dev/null || fail skill-checks
+IV=$(post /interviews "{}" | json 'd.questions.length===6 ? d.id : undefined') || fail interview-start
+post "/interviews/$IV/answers" '{"n":1,"text":"I study data analysis, built a SQL report for 3 shops and cut manual work by 40 percent."}' \
+  | json 'JSON.stringify(d).includes("score") ? 1 : undefined' >/dev/null || fail interview-answer
+COURSE=$(get /catalog/courses | json 'd[0].id') || fail courses
+post /feedback "{\"target_type\":\"course\",\"target_id\":\"$COURSE\",\"rating\":-1}" | json 'd.effect' >/dev/null || fail feedback
 get /me/telegram | json 'String(d.available)' >/dev/null || fail telegram-status
 get /me/calendar.ics | grep -q "BEGIN:VCALENDAR" || fail calendar
 get /me/export | json 'd.data.account.length' >/dev/null || fail export
+
+# кабинет администратора: сигналы риска, CSV-импорт (проверка без записи), эксперименты
+AT=$(curl -sf -X POST "$B/auth/login" -H 'Content-Type: application/json' \
+  -d '{"email":"admin@pulse.local","password":"admin12345"}' | json 'd.token') || fail admin-login
+H="Authorization: Bearer $AT"
+get /admin/risks | json 'JSON.stringify(d).length' >/dev/null || fail risks
+get "/admin/import/csv/template?kind=skills" | grep -q "power_bi" || fail csv-template
+printf 'id;name;category;aliases\r\nsmoke_skill;Smoke skill;hard;smoke\r\n' \
+  | curl -sf -X POST "$B/admin/import/csv?kind=skills&dry_run=1" -H "$H" -H 'Content-Type: text/csv' --data-binary @- \
+  | json 'd.valid===1 ? 1 : undefined' >/dev/null || fail csv-import
+get /admin/experiments | json 'JSON.stringify(d).length' >/dev/null || fail experiments
+get /admin/analytics/ratings | json 'JSON.stringify(d).length' >/dev/null || fail ratings
 
 curl -sf "$ROOT/metrics" | grep -q '^pulse_http_requests_total' || fail metrics
 if grep -q '"level":"ERROR"' "$LOG"; then fail "errors in server log"; fi

@@ -22,6 +22,7 @@ tags:
   - name: notifications
   - name: portfolio
   - name: skills
+  - name: interview
   - name: admin
   - name: integrations
 components:
@@ -773,8 +774,117 @@ paths:
       requestBody:
         content:
           application/json:
-            schema: { type: object, properties: { target_type: { type: string, enum: [message, trajectory, step, role] }, target_id: { type: string }, rating: { type: integer }, comment: { type: string } } }
-      responses: { '201': { description: Сохранено } }
+            schema: { type: object, required: [target_type, target_id, rating], properties: { target_type: { type: string, enum: [message, trajectory, step, role, course, event, vacancy] }, target_id: { type: string }, rating: { type: integer, enum: [-1, 1, 2, 3, 4, 5], description: '-1 / 1 — дизлайк / лайк; 2 — дизлайк, 3 — нейтрально, 4–5 — лайк' }, comment: { type: string, maxLength: 2000 } } }
+      responses: { '201': { description: 'Сохранено; effect — что изменится в подборе' } }
+  /api/v1/interviews:
+    get:
+      tags: [interview]
+      description: Мои тренировочные собеседования, новые сначала.
+      responses: { '200': { description: Список } }
+    post:
+      tags: [interview]
+      description: 'Начать собеседование: 6 вопросов под роль (без role_id — самая подходящая роль). Не больше 5 в сутки.'
+      requestBody: { content: { application/json: { schema: { type: object, properties: { role_id: { type: string } } } } } }
+      responses:
+        '201': { description: 'Собеседование с вопросами (подсказки скрыты до ответа)' }
+        '429': { description: Лимит собеседований за сутки }
+  /api/v1/interviews/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+    get:
+      tags: [interview]
+      responses: { '200': { description: 'Вопросы, ответы с разбором и итог' }, '404': { description: Не найдено } }
+  /api/v1/interviews/{id}/answers:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      tags: [interview]
+      description: 'Ответ на вопрос n (до 4000 символов). Разбор правилами, модель может дополнить его в пределах ±1 балла. После последнего ответа — итог с курсами по слабым местам.'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [n, text], properties: { n: { type: integer, minimum: 1 }, text: { type: string, maxLength: 4000 } } } } }
+      responses:
+        '200': { description: 'Разбор ответа (score 1..5, good, improve) и, если вопросы кончились, итог' }
+        '400': { description: Пустой ответ или неверный номер }
+        '409': { description: Собеседование уже завершено }
+  /api/v1/admin/risks:
+    get:
+      tags: [admin]
+      description: 'Куратор/админ. Студенты с сигналами риска по срочности: distress, inactive, behind, stalled, no_show, no_plan, interview_low. Отмеченные «связался» скрыты 14 дней, если нет новых сигналов.'
+      parameters:
+        - { name: level, in: query, schema: { type: string, enum: [high, medium, low] } }
+        - { name: include_hidden, in: query, schema: { type: boolean } }
+      responses: { '200': { description: 'Список: уровень, балл, сигналы, подсказка куратору' }, '403': { description: Только для персонала } }
+  /api/v1/admin/risks/{id}/ack:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      tags: [admin]
+      description: Отметить, что куратор связался со студентом.
+      requestBody: { content: { application/json: { schema: { type: object, properties: { note: { type: string } } } } } }
+      responses: { '200': { description: Отмечено }, '404': { description: Студент не найден } }
+  /api/v1/admin/analytics/ratings:
+    get:
+      tags: [admin]
+      description: 'Оценки элементов каталога студентами: лайки, дизлайки, байесовская доля, худшие сначала.'
+      responses: { '200': { description: Список } }
+  /api/v1/admin/import/csv:
+    post:
+      tags: [admin]
+      description: 'Загрузка таблицы каталога. Тело — CSV (UTF-8, UTF-8 BOM или Windows-1251; разделитель ; , или табуляция) или multipart с полем file. По умолчанию при ошибках ничего не записывается.'
+      parameters:
+        - { name: kind, in: query, required: true, schema: { type: string, enum: [skills, roles, courses, events, vacancies] } }
+        - { name: dry_run, in: query, schema: { type: boolean }, description: Только проверить }
+        - { name: skip_invalid, in: query, schema: { type: boolean }, description: Загрузить корректные строки, пропустив ошибочные }
+      requestBody:
+        content:
+          text/csv: { schema: { type: string } }
+          multipart/form-data: { schema: { type: object, properties: { file: { type: string, format: binary }, kind: { type: string } } } }
+      responses:
+        '200': { description: 'Отчёт: rows, imported, errors (line, column, message), unknown_skills' }
+        '400': { description: 'Нет обязательных столбцов, неизвестный вид или ошибки в строках' }
+  /api/v1/admin/import/csv/template:
+    get:
+      tags: [admin]
+      parameters: [{ name: kind, in: query, required: true, schema: { type: string, enum: [skills, roles, courses, events, vacancies] } }]
+      responses: { '200': { description: Шаблон таблицы с примером строки, content: { text/csv: { schema: { type: string } } } } }
+  /api/v1/admin/experiments:
+    get:
+      tags: [admin]
+      description: A/B-эксперименты с промптами.
+      responses: { '200': { description: Список } }
+    post:
+      tags: [admin]
+      description: Только админ. Создать эксперимент (черновик).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, purpose, variants]
+              properties:
+                id: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{1,62}$' }
+                purpose: { type: string, enum: [chat, roleplay, plan] }
+                description: { type: string }
+                variants:
+                  type: array
+                  minItems: 2
+                  maxItems: 4
+                  items: { type: object, required: [key, instructions], properties: { key: { type: string }, weight: { type: number, minimum: 0, maximum: 100 }, instructions: { type: string } } }
+      responses: { '201': { description: Создан }, '409': { description: Такой id уже есть } }
+  /api/v1/admin/experiments/{id}/start:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    post: { tags: [admin], responses: { '200': { description: Запущен }, '409': { description: 'Уже идёт эксперимент с тем же назначением или этот остановлен' } } }
+  /api/v1/admin/experiments/{id}/stop:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    post:
+      tags: [admin]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { winner: { type: string } } } } } }
+      responses: { '200': { description: Остановлен }, '409': { description: Уже остановлен } }
+  /api/v1/admin/experiments/{id}/results:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    get:
+      tags: [admin]
+      description: 'По вариантам: показы, доля лайков, продолжение диалога, принятые траектории, средняя длина; доверительные интервалы Уилсона, z-тест и вывод словами.'
+      responses: { '200': { description: Результаты } }
   /api/v1/admin/catalog/{kind}:
     parameters: [{ name: kind, in: path, required: true, schema: { type: string, enum: [skills, roles, courses, events, vacancies] } }]
     post: { tags: [admin], description: 'Куратор/админ', responses: { '201': { description: 'Создано; unknown_skills — навыки вне справочника' } } }
